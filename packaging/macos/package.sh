@@ -7,7 +7,7 @@ contents="$app/Contents"
 icons="$stage/Echofern.iconset"
 mkdir -p "$contents/MacOS" "$contents/Resources" "$icons" dist
 lipo -create target/{aarch64,x86_64}-apple-darwin/release/echofern -output "$contents/MacOS/echofern"
-lipo -verify_arch arm64 x86_64 "$contents/MacOS/echofern"
+lipo "$contents/MacOS/echofern" -verify_arch arm64 x86_64
 chmod +x "$contents/MacOS/echofern"
 for size in 16 32 128 256 512; do
     sips -z "$size" "$size" assets/logo-256.png --out "$icons/icon_${size}x${size}.png" >/dev/null

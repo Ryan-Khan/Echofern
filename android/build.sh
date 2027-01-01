@@ -11,7 +11,7 @@ trap 'rm -rf -- "$temp"' EXIT
 mkdir -p "$out" "$temp"/{classes,dex,res/drawable-nodpi,assets}
 cp assets/logo-256.png "$temp/res/drawable-nodpi/echofern.png"
 cp assets/fonts/Monocraft.otf licenses/Monocraft-OFL.txt LICENSE "$temp/assets/"
-cp assets/icons/PNG/{Heart,Music,Folder,Play,Pause,SkipForward,SkipBack,Search,Star,Clock,Wave,Home,Trash,Plus,Shuffle,Repeat}.png "$temp/assets/"
+cp assets/icons/PNG/{Heart,Music,Folder,Play,Pause,SkipForward,SkipBack,Search,Star,Clock,Wave,Home,Trash,Plus,Shuffle,Repeat,Library,Grid,Sliders,Mic,Pin,Queue,MusicQueue,Volume,Devices,Download,Gear,Echofern}.png "$temp/assets/"
 "$tools/aapt2" compile --dir "$temp/res" -o "$temp/res.zip"
 "$tools/aapt2" link -I "$api" -A "$temp/assets" --manifest android/AndroidManifest.xml -o "$temp/app.apk" "$temp/res.zip"
 javac -encoding UTF-8 --release 11 -cp "$api" -d "$temp/classes" android/src/*.java

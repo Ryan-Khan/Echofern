@@ -15,25 +15,60 @@ import java.io.*;
 import java.util.*;
 
 public final class Home extends Activity {
-    private static final int[] SKY = {0xff153e78,0xff084843,0xff802c29};
-    private static final int[] SEA = {0xff1094b7,0xff34764f,0xffd36d3c};
-    private static final int[] ACCENT = {0xff8ceaff,0xffb8f4aa,0xffffd898};
-    private static final int[] INK = {0xff092340,0xff0d3027,0xff472323};
-    private static final String[] THEMES = {"Studio 95","Pine Bay","Sunset FM"};
-    private final Map<String,Bitmap> art = new HashMap<>();
-    private final List<Uri> visible = new ArrayList<>();
+    // Palettes matching desktop Echofern themes (Studio 95 blue default, Pine Bay, Sunset FM)
+    private static final int[] SKY    = {0xff0f356e, 0xff084843, 0xff7b2826};
+    private static final int[] MID    = {0xff14608f, 0xff195e4c, 0xffa84331};
+    private static final int[] SEA    = {0xff1094b7, 0xff34764f, 0xffd36d3c};
+    private static final int[] ACCENT = {0xff8ceaff, 0xffb8f4aa, 0xffffd898};
+    private static final int[] INK    = {0xff092340, 0xff0d3027, 0xff472323};
+    private static final int[] GLASS  = {0xff0d2f56, 0xff0f3d33, 0xff522121};
+    private static final String[] THEMES = {"Studio 95", "Pine Bay", "Sunset FM"};
+
+    // Tab identifiers (Apple Music mobile structure)
+    private static final int TAB_HOME = 0;
+    private static final int TAB_SEARCH = 1;
+    private static final int TAB_LIBRARY = 2;
+    private static final int TAB_LOCAL = 3;
+
+    // Filter pills on Home
+    private static final String[] HOME_FILTERS = {"All", "Music", "Favorites", "Recent"};
+
+    private final Map<String, Bitmap> art = new HashMap<>();
     private Player player;
     private Intent pendingFiles;
-    private int theme;
-    private boolean liked;
+    private int theme = 0;
+    private boolean seaGlass = false;
+    private int activeTab = TAB_HOME;
+    private int homeFilter = 0;
+    private String searchQuery = "";
+    private boolean localHeartsOnly = false;
+    private boolean nowPlayingOpen = false;
+
     private Typeface pixel;
-    private EditText query;
-    private ListView tracks;
-    private TextView status, now, time;
-    private ImageButton play, shuffle, repeat;
-    private Button library, hearts;
-    private SeekBar progress;
-    private LinearLayout empty;
+    private Typeface bodyFont;
+    private Typeface bodyMedium;
+    private Typeface bodySemiBold;
+    private FrameLayout rootFrame;
+    private LinearLayout contentContainer;
+    private FrameLayout nowPlayingOverlay;
+
+    // Mini player views
+    private ImageView miniArt;
+    private TextView miniTitle, miniSub;
+    private ImageButton miniPlay, miniNext;
+    private ProgressBar miniBar;
+
+    // Full Now Playing views
+    private ImageView fullArt;
+    private TextView fullTitle, fullArtist, fullAlbum, fullElapsed, fullRemaining;
+    private ImageButton fullHeart, fullPlay, fullShuffle, fullRepeat;
+    private SeekBar fullSeek;
+
+    // Live-updated content views
+    private EditText searchInput;
+    private TextView localStatus;
+    private Button themeChip;
+
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ServiceConnection link = new ServiceConnection() {
         public void onServiceConnected(ComponentName name, IBinder binder) {
@@ -45,311 +80,1256 @@ public final class Home extends Activity {
             }
             refresh();
         }
-        public void onServiceDisconnected(ComponentName name) { player = null; refresh(); }
-    };
-    private final Runnable tick = new Runnable() {
-        public void run() {
-            if (player != null && player.ready) {
-                int length = player.audio.getDuration(), at = player.audio.getCurrentPosition();
-                progress.setMax(Math.max(1,length));
-                if (!progress.isPressed()) progress.setProgress(at);
-                time.setText(clock(at)+" / "+clock(length));
-            }
-            handler.postDelayed(this,500);
+        public void onServiceDisconnected(ComponentName name) {
+            player = null;
+            refresh();
         }
     };
-    private String clock(int ms) { return String.format(Locale.ROOT,"%d:%02d",ms/60000,Math.max(ms,0)/1000%60); }
+
+    private final Runnable tick = new Runnable() {
+        public void run() {
+            if (player != null && player.ready && player.audio != null) {
+                int len = Math.max(1, player.audio.getDuration());
+                int at = Math.max(0, Math.min(len, player.audio.getCurrentPosition()));
+                if (miniBar != null) {
+                    miniBar.setMax(len);
+                    miniBar.setProgress(at);
+                }
+                if (fullSeek != null && !fullSeek.isPressed()) {
+                    fullSeek.setMax(len);
+                    fullSeek.setProgress(at);
+                }
+                if (fullElapsed != null) fullElapsed.setText(clock(at));
+                if (fullRemaining != null) fullRemaining.setText("-" + clock(Math.max(0, len - at)));
+            }
+            handler.postDelayed(this, 450);
+        }
+    };
+
+    private String clock(int ms) {
+        int totalSec = Math.max(0, ms) / 1000;
+        return String.format(Locale.ROOT, "%d:%02d", totalSec / 60, totalSec % 60);
+    }
+
     protected void onCreate(Bundle b) {
         super.onCreate(b);
-        pixel = Typeface.createFromAsset(getAssets(),"Monocraft.otf");
-        theme = getPreferences(0).getInt("theme",0);
-        build("");
-        bindService(new Intent(this,Player.class),link,BIND_AUTO_CREATE);
+        pixel = Typeface.createFromAsset(getAssets(), "Monocraft.otf");
+        bodyFont = Typeface.create("sans-serif", Typeface.NORMAL);
+        bodyMedium = Typeface.create("sans-serif-medium", Typeface.NORMAL);
+        bodySemiBold = Typeface.create("sans-serif-medium", Typeface.BOLD);
+        SharedPreferences p = getPreferences(0);
+        theme = p.getInt("theme", 0) % THEMES.length;
+        seaGlass = p.getBoolean("sea_glass", false);
+        buildShell();
+        bindService(new Intent(this, Player.class), link, BIND_AUTO_CREATE);
     }
+
     protected void onResume() { super.onResume(); handler.post(tick); }
     protected void onPause() { handler.removeCallbacks(tick); super.onPause(); }
     protected void onDestroy() {
         if (player != null) player.notifyUI = null;
-        unbindService(link);
+        try { unbindService(link); } catch (IllegalArgumentException ignored) {}
         super.onDestroy();
     }
-    private int dp(int v) { return Math.round(v*getResources().getDisplayMetrics().density); }
+
+    @SuppressWarnings("deprecation")
+    public void onBackPressed() {
+        if (nowPlayingOpen) {
+            setNowPlayingOpen(false);
+        } else if (activeTab != TAB_HOME) {
+            activeTab = TAB_HOME;
+            buildShell();
+        } else {
+            super.onBackPressed();
+        }
+    }
+
+    private int dp(int v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+
     private Bitmap icon(String name) {
         if (!art.containsKey(name)) {
-            try (InputStream s = getAssets().open(name+".png")) { art.put(name, BitmapFactory.decodeStream(s)); }
-            catch (IOException e) { throw new IllegalStateException(e); }
+            try (InputStream s = getAssets().open(name + ".png")) {
+                art.put(name, BitmapFactory.decodeStream(s));
+            } catch (IOException e) {
+                throw new IllegalStateException("Missing icon " + name, e);
+            }
         }
         return art.get(name);
     }
-    private GradientDrawable glass(boolean on, int radius) {
-        int ink = INK[theme] & 0xffffff;
-        GradientDrawable shape = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-            on ? new int[]{0xffe8ffff,ACCENT[theme]} : new int[]{0xa0000000|ink,0xdd000000|ink});
-        shape.setCornerRadius(dp(radius));
-        shape.setStroke(dp(1),on ? Color.WHITE : 0x42ffffff);
-        return shape;
+
+    private int surfaceBase() {
+        if (theme == 0 && seaGlass) return 0x0b5867;
+        return GLASS[theme] & 0xffffff;
     }
-    private void tint(View v, boolean on) {
-        v.setBackground(new RippleDrawable(ColorStateList.valueOf(0x50ffffff),glass(on,15),null));
-        if (v instanceof TextView) ((TextView)v).setTextColor(on ? INK[theme] : Color.WHITE);
-        v.setSelected(on);
+
+    private int accentColor() {
+        if (theme == 0 && seaGlass) return 0xff8df7e4;
+        return ACCENT[theme];
     }
+
+    private int inkColor() {
+        if (theme == 0 && seaGlass) return 0xff062c33;
+        return INK[theme];
+    }
+
+    private GradientDrawable backdropGradient() {
+        if (theme == 0 && seaGlass) {
+            return new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0xff0a3d52, 0xff0f6d7d, 0xff22a39e});
+        }
+        return new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+            new int[]{SKY[theme], MID[theme], SEA[theme]});
+    }
+
+    // Translucent frosted glass panel (matches Echofern Studio 95 Liquid Glass)
+    private GradientDrawable glassPanel(int alphaTop, int alphaBot, int radiusDp, int strokeColor) {
+        int base = surfaceBase();
+        GradientDrawable d = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+            new int[]{(alphaTop << 24) | base, (alphaBot << 24) | base});
+        d.setCornerRadius(dp(radiusDp));
+        d.setStroke(dp(1), strokeColor);
+        return d;
+    }
+
+    private GradientDrawable cardGlass(int radiusDp) {
+        return glassPanel(0x98, 0xcc, radiusDp, 0x38ffffff);
+    }
+
+    private GradientDrawable chromeGlass(int radiusDp) {
+        return glassPanel(0xb8, 0xe8, radiusDp, 0x48ffffff);
+    }
+
+    private GradientDrawable activePill(int radiusDp) {
+        GradientDrawable d = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+            new int[]{0xf2ecffff, accentColor()});
+        d.setCornerRadius(dp(radiusDp));
+        d.setStroke(dp(1), 0xffffffff);
+        return d;
+    }
+
+    private GradientDrawable tileGradient(int variant, int radiusDp) {
+        int[][] sets = {
+            {0xff1476b8, 0xff0d3c73},
+            {0xff22979d, 0xff0f4b69},
+            {0xff33795e, 0xff11423b},
+            {0xffc66039, 0xff6e2524},
+            {0xff4f6fb0, 0xff1d2b57},
+            {0xff1d8a8a, 0xff0b3a4a}
+        };
+        int[] c = sets[Math.abs(variant) % sets.length];
+        GradientDrawable d = new GradientDrawable(GradientDrawable.Orientation.TL_BR, c);
+        d.setCornerRadius(dp(radiusDp));
+        d.setStroke(dp(1), 0x32ffffff);
+        return d;
+    }
+
+    private int rippleTint(boolean onLight) {
+        if (onLight) return (0x26 << 24) | (inkColor() & 0x00ffffff);
+        return (0x48 << 24) | (accentColor() & 0x00ffffff);
+    }
+
+    private Drawable ripple(Drawable base) {
+        return ripple(base, false);
+    }
+
+    private Drawable ripple(Drawable base, boolean onLight) {
+        return new RippleDrawable(ColorStateList.valueOf(rippleTint(onLight)), base, null);
+    }
+
+    // Subtle tactile press magnification (Apple Music / Liquid Glass feel)
+    private void addPressZoom(View v, float scale) {
+        v.setOnTouchListener((view, ev) -> {
+            int action = ev.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                view.animate()
+                    .scaleX(scale).scaleY(scale)
+                    .setDuration(110)
+                    .setInterpolator(new android.view.animation.DecelerateInterpolator())
+                    .start();
+            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                view.animate()
+                    .scaleX(1f).scaleY(1f)
+                    .setDuration(180)
+                    .setInterpolator(new android.view.animation.OvershootInterpolator(1.6f))
+                    .start();
+            }
+            return false;
+        });
+    }
+
     private LinearLayout box(boolean vertical) {
         LinearLayout l = new LinearLayout(this);
         l.setOrientation(vertical ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
         l.setGravity(Gravity.CENTER_VERTICAL);
         return l;
     }
-    private void put(LinearLayout box, View v, int width, int height, int margin) {
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(width>0?dp(width):width,height>0?dp(height):height,
-            width==0 || height==0 ? 1f : 0f);
-        if (box.getOrientation()==LinearLayout.VERTICAL) p.topMargin=dp(margin);
-        else p.leftMargin=dp(margin);
-        box.addView(v,p);
-    }
-    private TextView label(String name, int size, boolean mono) {
+
+    private TextView label(String text, float sp, boolean mono, int color) {
         TextView t = new TextView(this);
-        t.setText(name);
-        t.setTextColor(Color.WHITE);
-        t.setTextSize(size);
+        t.setText(text);
+        t.setTextSize(sp);
+        t.setTextColor(color);
         t.setGravity(Gravity.CENTER_VERTICAL);
-        if (mono) t.setTypeface(pixel);
+        if (mono) {
+            t.setTypeface(pixel);
+            t.setLetterSpacing(0.01f);
+        } else {
+            t.setTypeface(bodyFont);
+            t.setLetterSpacing(-0.005f);
+        }
         return t;
     }
-    private void line(TextView t) { t.setSingleLine(true); t.setEllipsize(TextUtils.TruncateAt.END); }
-    private ImageButton tile(String asset,String hint, Runnable f) {
-        ImageButton b = new ImageButton(this);
-        b.setImageBitmap(icon(asset));
-        b.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        b.setPadding(dp(11),dp(11),dp(11),dp(11));
-        b.setContentDescription(hint);
-        tint(b,false);
-        b.setOnClickListener(v -> f.run());
-        return b;
+
+    private void singleLine(TextView t) {
+        t.setSingleLine(true);
+        t.setEllipsize(TextUtils.TruncateAt.END);
     }
-    private Button button(String text, Runnable action) {
+
+    private ImageView iconView(String name, int sizeDp) {
+        ImageView iv = new ImageView(this);
+        iv.setImageBitmap(icon(name));
+        iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp));
+        iv.setLayoutParams(p);
+        return iv;
+    }
+
+    private Button pillButton(String text, boolean active, Runnable onClick) {
         Button b = new Button(this);
         b.setText(text);
         b.setAllCaps(false);
-        b.setTextSize(14);
-        b.setPadding(dp(5),0,dp(5),0);
+        b.setTextSize(13f);
+        b.setTypeface(active ? bodySemiBold : bodyMedium);
+        b.setLetterSpacing(0.01f);
+        b.setTextColor(active ? inkColor() : Color.WHITE);
+        b.setPadding(dp(14), 0, dp(14), 0);
         b.setMinWidth(0);
-        tint(b,false);
+        b.setMinimumWidth(0);
+        b.setMinHeight(dp(34));
+        b.setMinimumHeight(dp(34));
+        b.setBackground(ripple(active ? activePill(17) : glassPanel(0x72, 0xaa, 17, 0x36ffffff), active));
+        addPressZoom(b, 1.045f);
+        b.setOnClickListener(v -> onClick.run());
+        return b;
+    }
+
+    private ImageButton roundControl(String iconName, String desc, boolean primary, int sizeDp, Runnable action) {
+        ImageButton b = new ImageButton(this);
+        b.setImageBitmap(icon(iconName));
+        b.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        int pad = primary ? dp(sizeDp / 4) : dp(sizeDp / 4 + 1);
+        b.setPadding(pad, pad, pad, pad);
+        b.setContentDescription(desc);
+        b.setBackground(ripple(primary ? activePill(sizeDp / 2) : glassPanel(0x70, 0xaa, sizeDp / 2, 0x32ffffff), primary));
+        addPressZoom(b, primary ? 1.07f : 1.06f);
         b.setOnClickListener(v -> action.run());
         return b;
     }
-    private void build(String filter) {
-        LinearLayout root = new LinearLayout(this) {
+
+    private void buildShell() {
+        rootFrame = new FrameLayout(this) {
             final Paint brush = new Paint();
             protected void onDraw(Canvas c) {
                 super.onDraw(c);
                 int w = getWidth(), h = getHeight(), u = dp(4);
-                brush.setColor(0x11ffffff);
-                for (int x=0;x<w;x+=u*6) c.drawLine(x,0,x,h,brush);
-                for (int y=0;y<h;y+=u*6) c.drawLine(0,y,w,y,brush);
-                brush.setColor(0x54ffffff);
-                for (int j=0;j<5;j++) {
-                    float x = w*(j%2==0?.64f:.04f), y = h*(.09f+j*.19f);
-                    for (int k=0;k<4;k++) c.drawRect(x+k*3*u,y-k*u,x+(23-k*3)*u,y+(1-k)*u,brush);
+                // Subtle retro studio grid
+                brush.setColor(0x10ffffff);
+                for (int x = 0; x < w; x += u * 7) c.drawLine(x, 0, x, h, brush);
+                for (int y = 0; y < h; y += u * 7) c.drawLine(0, y, w, y, brush);
+                // Pixel clouds matching desktop Studio 95 sky
+                brush.setColor(0x46ffffff);
+                for (int j = 0; j < 4; j++) {
+                    float x = w * (j % 2 == 0 ? 0.62f : 0.03f), y = h * (0.07f + j * 0.22f);
+                    for (int k = 0; k < 4; k++) {
+                        c.drawRect(x + k * 3 * u, y - k * u, x + (21 - k * 3) * u, y + (1 - k) * u, brush);
+                    }
                 }
-                brush.setAlpha(120);
-                for (int j=0;j<8;j++) {
-                    int x = (j*dp(137)+dp(27))%w, y = h*(10+j*11)/100;
-                    c.drawBitmap(icon(new String[]{"Star","Heart","Wave","Music"}[j%4]),null,new Rect(x,y,x+dp(18),y+dp(18)),brush);
+                // Floating pixel ambient glyphs
+                brush.setAlpha(95);
+                String[] glyphs = {"Star", "Heart", "Wave", "Music"};
+                for (int j = 0; j < 6; j++) {
+                    int gx = (j * dp(149) + dp(22)) % Math.max(1, w - dp(24));
+                    int gy = h * (8 + j * 14) / 100;
+                    c.drawBitmap(icon(glyphs[j % glyphs.length]), null,
+                        new Rect(gx, gy, gx + dp(18), gy + dp(18)), brush);
                 }
             }
         };
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{SKY[theme],SEA[theme]}));
-        root.setWillNotDraw(false);
-        root.setOnApplyWindowInsetsListener((v,wi)->{
-            int x=dp(14);
-            if (Build.VERSION.SDK_INT>=30) {
-                Insets i=wi.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());
-                v.setPadding(x+i.left,i.top+dp(8),x+i.right,i.bottom+dp(10));
-            } else v.setPadding(x,dp(6),x,dp(8));
+        rootFrame.setBackground(backdropGradient());
+        rootFrame.setWillNotDraw(false);
+
+        LinearLayout mainColumn = box(true);
+        mainColumn.setLayoutParams(new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // Scrollable tab content area
+        ScrollView scroller = new ScrollView(this);
+        scroller.setFillViewport(true);
+        scroller.setVerticalScrollBarEnabled(false);
+        contentContainer = box(true);
+        contentContainer.setPadding(dp(14), dp(8), dp(14), dp(14));
+        scroller.addView(contentContainer, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        mainColumn.addView(scroller, sp);
+
+        // Floating Apple Music-style Mini Player + Tab Bar dock
+        LinearLayout bottomDock = box(true);
+        bottomDock.setPadding(dp(12), dp(4), dp(12), dp(10));
+        bottomDock.addView(buildMiniPlayer(), new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        View spacer = new View(this);
+        bottomDock.addView(spacer, new LinearLayout.LayoutParams(1, dp(8)));
+        bottomDock.addView(buildTabBar(), new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(62)));
+        mainColumn.addView(bottomDock, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        rootFrame.addView(mainColumn);
+
+        // Full-screen Now Playing sheet overlay (Apple Music style)
+        nowPlayingOverlay = buildNowPlayingSheet();
+        nowPlayingOverlay.setVisibility(nowPlayingOpen ? View.VISIBLE : View.GONE);
+        rootFrame.addView(nowPlayingOverlay, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        rootFrame.setOnApplyWindowInsetsListener((v, wi) -> {
+            if (Build.VERSION.SDK_INT >= 30) {
+                Insets i = wi.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
+                mainColumn.setPadding(i.left, i.top, i.right, i.bottom);
+                nowPlayingOverlay.setPadding(i.left, i.top, i.right, i.bottom);
+            } else {
+                mainColumn.setPadding(0, dp(6), 0, dp(6));
+            }
             return wi;
         });
-        LinearLayout head = box(false);
-        ImageView logo = new ImageView(this);
-        logo.setImageResource(getApplicationInfo().icon);
-        put(head,logo,44,44,0);
-        put(head,label("Echofern",23,true),0,48,8);
-        Button palette = button(THEMES[theme],()->{
-            theme=(theme+1)%THEMES.length;
-            getPreferences(0).edit().putInt("theme",theme).apply();
-            build(query.getText().toString());
-            refresh();
-        });
-        palette.setContentDescription("Change theme, "+THEMES[theme]);
-        put(head,palette,100,48,4);
-        put(root,head,-1,-2,0);
-        query = new EditText(this);
-        query.setSingleLine();
-        query.setHint("Search music");
-        query.setHintTextColor(0xccffffff);
-        query.setTextColor(Color.WHITE);
-        query.setTextSize(16);
-        query.setBackground(glass(false,18));
-        query.setPadding(dp(16),0,dp(12),0);
-        query.setText(filter);
-        query.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
-        query.setOnEditorActionListener((v,a,e)->{ if(a==EditorInfo.IME_ACTION_SEARCH){ online(true);return true; }return false; });
-        query.addTextChangedListener(new TextWatcher() {
-            public void beforeTextChanged(CharSequence s,int start,int count,int after) {}
-            public void onTextChanged(CharSequence s,int start,int before,int count) {}
-            public void afterTextChanged(Editable s) { refresh(); }
-        });
-        put(root,query,-1,50,12);
-        LinearLayout providers = box(false);
-        put(providers,button("Open Spotify ↗",()->online(true)),0,48,0);
-        put(providers,button("Open YouTube ↗",()->online(false)),0,48,8);
-        put(root,providers,-1,-2,8);
-        LinearLayout bar = box(false);
-        library=button("Library",()->{ liked=false; refresh(); });
-        hearts=button("Favorites",()->{ liked=true; refresh(); });
-        put(bar,library,0,48,0); put(bar,hearts,0,48,6);
-        put(bar,tile("Folder","Add audio files",this::pick),50,48,6);
-        put(root,bar,-1,-2,14);
-        status=label("",13,false);
-        put(root,status,-1,-2,6);
-        empty = box(true);
-        empty.setGravity(Gravity.CENTER);
-        empty.setBackground(glass(false,22));
-        ImageView music = new ImageView(this);
-        music.setImageBitmap(icon("Music"));
-        put(empty,music,66,66,0);
-        TextView hint = label("Your music, here",18,true);
-        put(empty,hint,-2,-2,12);
-        Button add = button("Add audio files",this::pick);
-        tint(add,true); put(empty,add,168,50,14);
-        put(root,empty,-1,0,8);
-        tracks=new ListView(this);
-        tracks.setBackground(glass(false,20));
-        tracks.setDivider(new ColorDrawable(0x24ffffff));
-        tracks.setDividerHeight(dp(1));
-        tracks.setAdapter(new BaseAdapter() {
-            public int getCount() { return visible.size(); }
-            public Object getItem(int i) { return visible.get(i); }
-            public long getItemId(int i) { return i; }
-            public View getView(int i, View old, ViewGroup parent) {
-                Uri uri = visible.get(i);
-                String title = player.titles.get(uri);
-                boolean heart = player.hearts.contains(uri.toString());
-                boolean selected = uri.equals(player.current());
-                LinearLayout row=box(false);
-                row.setPadding(dp(9),dp(7),dp(9),dp(7));
-                ImageView thumb = new ImageView(Home.this);
-                thumb.setImageBitmap(icon(selected?"Wave":"Music"));
-                thumb.setBackground(glass(selected,10));
-                thumb.setPadding(dp(6),dp(6),dp(6),dp(6));
-                put(row,thumb,42,42,0);
-                TextView titleView=label(title,16,false);
-                if (selected) titleView.setTextColor(ACCENT[theme]);
-                line(titleView);
-                put(row,titleView,0,48,10);
-                ImageButton star=tile("Heart",heart?"Unfavorite":"Favorite",()->{
-                    if (heart) player.hearts.remove(uri.toString()); else player.hearts.add(uri.toString());
-                    player.save();
-                });
-                tint(star,heart);
-                put(row,star,48,48,5);
-                row.setOnClickListener(v->{ if(selected) player.toggle(); else player.select(player.tracks.indexOf(uri)); });
-                row.setOnLongClickListener(v->{
-                    new AlertDialog.Builder(Home.this).setTitle(title).setMessage("Remove from Echofern? The original file stays on your device.")
-                        .setNegativeButton("Cancel",null).setPositiveButton("Remove",(d,k)->player.remove(uri)).show();
-                    return true;
-                });
-                return row;
-            }
-        });
-        put(root,tracks,-1,0,8);
-        LinearLayout dock = box(true);
-        dock.setBackground(glass(false,24));
-        dock.setPadding(dp(10),dp(8),dp(10),dp(10));
-        LinearLayout caption = box(false);
-        now=label("Nothing playing",15,true); line(now);
-        time=label("0:00 / 0:00",12,false);
-        put(caption,now,0,26,4); put(caption,time,-2,26,5);
-        put(dock,caption,-1,-2,0);
-        progress=new SeekBar(this);
-        progress.setProgressTintList(ColorStateList.valueOf(ACCENT[theme]));
-        progress.setThumbTintList(ColorStateList.valueOf(ACCENT[theme]));
-        progress.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            public void onProgressChanged(SeekBar b,int v,boolean from) { if(from && player!=null && player.ready) player.audio.seekTo(v); }
-            public void onStartTrackingTouch(SeekBar b) {}
-            public void onStopTrackingTouch(SeekBar b) {}
-        });
-        put(dock,progress,-1,40,0);
-        LinearLayout controls = box(false);
-        shuffle=tile("Shuffle","Shuffle",()->{player.shuffle=!player.shuffle;refresh();});
-        repeat=tile("Repeat","Repeat one",()->{player.repeat=!player.repeat;refresh();});
-        play=tile("Play","Play",()->{if(player.tracks.isEmpty()) pick(); else player.toggle();});
-        tint(play,true);
-        put(controls,shuffle,0,48,0);
-        put(controls,tile("SkipBack","Previous",()->player.skip(-1)),0,48,5);
-        put(controls,play,0,54,5);
-        put(controls,tile("SkipForward","Next",()->player.skip(1)),0,48,5);
-        put(controls,repeat,0,48,5);
-        put(dock,controls,-1,-2,0);
-        put(root,dock,-1,-2,10);
-        root.setFocusableInTouchMode(true);
-        root.requestFocus();
-        setContentView(root);
+
+        renderActiveTab();
+        setContentView(rootFrame);
         refresh();
     }
+
+    private View buildMiniPlayer() {
+        LinearLayout card = box(true);
+        card.setBackground(ripple(chromeGlass(20)));
+        card.setElevation(dp(6));
+        card.setClickable(true);
+        addPressZoom(card, 1.022f);
+        card.setOnClickListener(v -> setNowPlayingOpen(true));
+
+        LinearLayout row = box(false);
+        row.setPadding(dp(10), dp(8), dp(10), dp(6));
+
+        miniArt = new ImageView(this);
+        miniArt.setImageBitmap(icon("Music"));
+        miniArt.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        miniArt.setBackground(tileGradient(0, 10));
+        miniArt.setPadding(dp(6), dp(6), dp(6), dp(6));
+        miniArt.setClipToOutline(true);
+        row.addView(miniArt, new LinearLayout.LayoutParams(dp(42), dp(42)));
+
+        LinearLayout meta = box(true);
+        meta.setPadding(dp(10), 0, dp(8), 0);
+        miniTitle = label("Not Playing", 14f, true, Color.WHITE);
+        singleLine(miniTitle);
+        miniSub = label("Tap to open player", 11.5f, false, 0xd0e8ffFF);
+        singleLine(miniSub);
+        meta.addView(miniTitle);
+        meta.addView(miniSub);
+        row.addView(meta, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        miniPlay = new ImageButton(this);
+        miniPlay.setImageBitmap(icon("Play"));
+        miniPlay.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        miniPlay.setPadding(dp(9), dp(9), dp(9), dp(9));
+        miniPlay.setContentDescription("Play");
+        miniPlay.setBackground(ripple(activePill(18), true));
+        addPressZoom(miniPlay, 1.08f);
+        miniPlay.setOnClickListener(v -> {
+            if (player == null || player.tracks.isEmpty()) pickFiles();
+            else player.toggle();
+        });
+        row.addView(miniPlay, new LinearLayout.LayoutParams(dp(38), dp(38)));
+
+        View gap = new View(this);
+        row.addView(gap, new LinearLayout.LayoutParams(dp(6), 1));
+
+        miniNext = new ImageButton(this);
+        miniNext.setImageBitmap(icon("SkipForward"));
+        miniNext.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        miniNext.setPadding(dp(9), dp(9), dp(9), dp(9));
+        miniNext.setContentDescription("Next");
+        miniNext.setBackground(ripple(glassPanel(0x60, 0x99, 18, 0x2effffff)));
+        addPressZoom(miniNext, 1.08f);
+        miniNext.setOnClickListener(v -> { if (player != null) player.skip(1); });
+        row.addView(miniNext, new LinearLayout.LayoutParams(dp(38), dp(38)));
+
+        card.addView(row, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        miniBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        miniBar.setProgressTintList(ColorStateList.valueOf(accentColor()));
+        miniBar.setProgressBackgroundTintList(ColorStateList.valueOf(0x28ffffff));
+        miniBar.setPadding(dp(12), 0, dp(12), dp(6));
+        card.addView(miniBar, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(10)));
+
+        return card;
+    }
+
+    private View buildTabBar() {
+        LinearLayout bar = box(false);
+        bar.setBackground(chromeGlass(26));
+        bar.setPadding(dp(6), dp(5), dp(6), dp(5));
+        bar.setElevation(dp(8));
+
+        String[] labels = {"Home", "Search", "Library", "Local"};
+        String[] icons  = {"Home", "Search", "Library", "Folder"};
+        for (int i = 0; i < labels.length; i++) {
+            final int idx = i;
+            boolean on = (activeTab == i);
+            LinearLayout item = box(true);
+            item.setGravity(Gravity.CENTER);
+            item.setPadding(dp(4), dp(5), dp(4), dp(5));
+            item.setContentDescription(labels[i]);
+            item.setBackground(ripple(on ? activePill(20) : new ColorDrawable(Color.TRANSPARENT), on));
+            addPressZoom(item, 1.05f);
+            item.setOnClickListener(v -> {
+                if (activeTab != idx) {
+                    activeTab = idx;
+                    buildShell();
+                }
+            });
+            ImageView iv = iconView(icons[i], 22);
+            TextView tv = label(labels[i], 10.5f, on, on ? inkColor() : 0xddebf7FF);
+            tv.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            tp.topMargin = dp(2);
+            item.addView(iv);
+            item.addView(tv, tp);
+            bar.addView(item, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        }
+        return bar;
+    }
+
+    private void setNowPlayingOpen(boolean open) {
+        nowPlayingOpen = open;
+        if (nowPlayingOverlay != null) {
+            nowPlayingOverlay.setVisibility(open ? View.VISIBLE : View.GONE);
+            if (open) refresh();
+        }
+    }
+
+    private FrameLayout buildNowPlayingSheet() {
+        FrameLayout sheet = new FrameLayout(this);
+        sheet.setBackground(backdropGradient());
+        sheet.setClickable(true);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setVerticalScrollBarEnabled(false);
+
+        LinearLayout col = box(true);
+        col.setPadding(dp(22), dp(14), dp(22), dp(24));
+        col.setGravity(Gravity.CENTER_HORIZONTAL);
+
+        // Grab handle & dismiss header
+        View handle = new View(this);
+        handle.setBackground(glassPanel(0xaa, 0xaa, 3, 0x44ffffff));
+        LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(dp(44), dp(5));
+        hp.bottomMargin = dp(10);
+        col.addView(handle, hp);
+
+        LinearLayout topBar = box(false);
+        Button closeBtn = pillButton("Close \u25be", false, () -> setNowPlayingOpen(false));
+        topBar.addView(label("NOW PLAYING", 12f, true, 0xccebf7FF),
+            new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        topBar.addView(closeBtn);
+        col.addView(topBar, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // Large Apple Music-style hero artwork frame
+        FrameLayout artFrame = new FrameLayout(this);
+        artFrame.setBackground(glassPanel(0x55, 0x88, 28, 0x55ffffff));
+        artFrame.setElevation(dp(12));
+        artFrame.setPadding(dp(10), dp(10), dp(10), dp(10));
+        fullArt = new ImageView(this);
+        fullArt.setImageBitmap(icon("Music"));
+        fullArt.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        fullArt.setBackground(tileGradient(0, 22));
+        fullArt.setPadding(dp(28), dp(28), dp(28), dp(28));
+        artFrame.addView(fullArt, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        LinearLayout.LayoutParams afp = new LinearLayout.LayoutParams(dp(296), dp(296));
+        afp.topMargin = dp(24);
+        afp.bottomMargin = dp(24);
+        col.addView(artFrame, afp);
+
+        // Title / Artist + Heart button
+        LinearLayout infoRow = box(false);
+        LinearLayout textCol = box(true);
+        fullTitle = label("Not Playing", 21f, true, Color.WHITE);
+        singleLine(fullTitle);
+        fullArtist = label("Echofern", 15f, false, 0xd8f0ffFF);
+        singleLine(fullArtist);
+        fullAlbum = label("Studio 95", 12f, false, 0xa8d4eaFF);
+        singleLine(fullAlbum);
+        textCol.addView(fullTitle);
+        textCol.addView(fullArtist);
+        textCol.addView(fullAlbum);
+        infoRow.addView(textCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        fullHeart = roundControl("Heart", "Favorite", false, 46, () -> {
+            if (player != null && player.current() != null) {
+                player.toggleHeart(player.current());
+                refresh();
+            }
+        });
+        infoRow.addView(fullHeart, new LinearLayout.LayoutParams(dp(46), dp(46)));
+        col.addView(infoRow, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // Progress SeekBar
+        fullSeek = new SeekBar(this);
+        fullSeek.setProgressTintList(ColorStateList.valueOf(accentColor()));
+        fullSeek.setThumbTintList(ColorStateList.valueOf(Color.WHITE));
+        fullSeek.setProgressBackgroundTintList(ColorStateList.valueOf(0x3affffff));
+        fullSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar s, int v, boolean from) {
+                if (from && player != null && player.ready && player.audio != null) player.audio.seekTo(v);
+            }
+            public void onStartTrackingTouch(SeekBar s) {}
+            public void onStopTrackingTouch(SeekBar s) {}
+        });
+        LinearLayout.LayoutParams skp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(36));
+        skp.topMargin = dp(16);
+        col.addView(fullSeek, skp);
+
+        LinearLayout times = box(false);
+        fullElapsed = label("0:00", 11.5f, true, 0xccebf7FF);
+        fullRemaining = label("-0:00", 11.5f, true, 0xccebf7FF);
+        times.addView(fullElapsed, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        times.addView(fullRemaining);
+        col.addView(times, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // Main transport row
+        LinearLayout transport = box(false);
+        transport.setGravity(Gravity.CENTER);
+        fullShuffle = roundControl("Shuffle", "Shuffle", false, 46, () -> {
+            if (player != null) { player.shuffle = !player.shuffle; refresh(); }
+        });
+        ImageButton prevBtn = roundControl("SkipBack", "Previous", false, 56, () -> {
+            if (player != null) player.skip(-1);
+        });
+        fullPlay = roundControl("Play", "Play", true, 76, () -> {
+            if (player == null || player.tracks.isEmpty()) pickFiles();
+            else player.toggle();
+        });
+        ImageButton nextBtn = roundControl("SkipForward", "Next", false, 56, () -> {
+            if (player != null) player.skip(1);
+        });
+        fullRepeat = roundControl("Repeat", "Repeat one", false, 46, () -> {
+            if (player != null) { player.repeat = !player.repeat; refresh(); }
+        });
+
+        LinearLayout.LayoutParams lpS = new LinearLayout.LayoutParams(dp(46), dp(46));
+        LinearLayout.LayoutParams lpN = new LinearLayout.LayoutParams(dp(56), dp(56));
+        lpN.leftMargin = dp(12);
+        LinearLayout.LayoutParams lpP = new LinearLayout.LayoutParams(dp(76), dp(76));
+        lpP.leftMargin = dp(14);
+        LinearLayout.LayoutParams lpNx = new LinearLayout.LayoutParams(dp(56), dp(56));
+        lpNx.leftMargin = dp(14);
+        LinearLayout.LayoutParams lpR = new LinearLayout.LayoutParams(dp(46), dp(46));
+        lpR.leftMargin = dp(12);
+
+        transport.addView(fullShuffle, lpS);
+        transport.addView(prevBtn, lpN);
+        transport.addView(fullPlay, lpP);
+        transport.addView(nextBtn, lpNx);
+        transport.addView(fullRepeat, lpR);
+
+        LinearLayout.LayoutParams trp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        trp.topMargin = dp(20);
+        col.addView(transport, trp);
+
+        // Quick actions row (Apple Music bottom controls + Echofern online jump)
+        LinearLayout extras = box(false);
+        extras.setGravity(Gravity.CENTER);
+        Button addBtn = pillButton("Add files", false, this::pickFiles);
+        Button spBtn = pillButton("Spotify \u2197", false, () -> openOnline(true, player != null && player.current() != null ? player.title() : ""));
+        Button ytBtn = pillButton("YouTube \u2197", false, () -> openOnline(false, player != null && player.current() != null ? player.title() : ""));
+        LinearLayout.LayoutParams ep1 = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36));
+        LinearLayout.LayoutParams ep2 = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36));
+        ep2.leftMargin = dp(8);
+        LinearLayout.LayoutParams ep3 = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36));
+        ep3.leftMargin = dp(8);
+        extras.addView(addBtn, ep1);
+        extras.addView(spBtn, ep2);
+        extras.addView(ytBtn, ep3);
+        LinearLayout.LayoutParams exp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        exp.topMargin = dp(24);
+        col.addView(extras, exp);
+
+        scroll.addView(col, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        sheet.addView(scroll);
+        return sheet;
+    }
+
+    private void renderActiveTab() {
+        contentContainer.removeAllViews();
+        contentContainer.addView(buildHeader());
+        switch (activeTab) {
+            case TAB_HOME:    renderHome();    break;
+            case TAB_SEARCH:  renderSearch();  break;
+            case TAB_LIBRARY: renderLibrary(); break;
+            case TAB_LOCAL:   renderLocal();   break;
+        }
+    }
+
+    private View buildHeader() {
+        LinearLayout head = box(false);
+        head.setPadding(dp(2), dp(2), dp(2), dp(10));
+
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(getApplicationInfo().icon);
+        head.addView(logo, new LinearLayout.LayoutParams(dp(38), dp(38)));
+
+        String[] titles = {"Echofern", "Search", "Library", "Local"};
+        TextView h = label(titles[activeTab], 23f, true, Color.WHITE);
+        h.setPadding(dp(10), 0, dp(6), 0);
+        head.addView(h, new LinearLayout.LayoutParams(0, dp(42), 1f));
+
+        // Keep exact contentDescription contract expected by android/smoke.sh
+        themeChip = pillButton(THEMES[theme], false, () -> {
+            theme = (theme + 1) % THEMES.length;
+            getPreferences(0).edit().putInt("theme", theme).apply();
+            buildShell();
+        });
+        themeChip.setContentDescription("Change theme, " + THEMES[theme]);
+        head.addView(themeChip, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38)));
+        return head;
+    }
+
+    private void renderHome() {
+        // Horizontal filter pills (All / Music / Favorites / Recent) — matching desktop studio-home.png
+        HorizontalScrollView hsv = new HorizontalScrollView(this);
+        hsv.setHorizontalScrollBarEnabled(false);
+        LinearLayout pills = box(false);
+        for (int i = 0; i < HOME_FILTERS.length; i++) {
+            final int idx = i;
+            Button p = pillButton(HOME_FILTERS[i], homeFilter == i, () -> {
+                homeFilter = idx;
+                renderActiveTab();
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(34));
+            if (i > 0) lp.leftMargin = dp(8);
+            pills.addView(p, lp);
+        }
+        hsv.addView(pills);
+        LinearLayout.LayoutParams hsvp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hsvp.bottomMargin = dp(12);
+        contentContainer.addView(hsv, hsvp);
+
+        // 2-column Quick Access Grid (inspired by studio-home.png + Apple Music Top Picks)
+        String[] qaTitles = {"Favorites", "Local Files", "Recently Played", "YT Sync", "Spotify Search", "YouTube Search"};
+        String[] qaSubs   = {
+            (player == null ? 0 : player.hearts.size()) + " saved",
+            (player == null ? 0 : player.tracks.size()) + " tracks",
+            (player == null ? 0 : player.recentUris.size()) + " played",
+            "Quick open",
+            "Open web \u2197",
+            "Open web \u2197"
+        };
+        String[] qaIcons  = {"Heart", "Folder", "Clock", "Wave", "Star", "Music"};
+        Runnable[] qaActs = {
+            () -> { localHeartsOnly = true; activeTab = TAB_LOCAL; buildShell(); },
+            () -> { localHeartsOnly = false; activeTab = TAB_LOCAL; buildShell(); },
+            () -> { homeFilter = 3; renderActiveTab(); },
+            () -> openOnline(false, ""),
+            () -> openOnline(true, ""),
+            () -> openOnline(false, "")
+        };
+
+        for (int r = 0; r < 3; r++) {
+            LinearLayout row = box(false);
+            for (int c = 0; c < 2; c++) {
+                int i = r * 2 + c;
+                LinearLayout tile = box(false);
+                tile.setBackground(ripple(cardGlass(14)));
+                tile.setPadding(dp(8), dp(8), dp(10), dp(8));
+                addPressZoom(tile, 1.032f);
+                tile.setOnClickListener(v -> qaActs[i].run());
+
+                ImageView iv = new ImageView(this);
+                iv.setImageBitmap(icon(qaIcons[i]));
+                iv.setBackground(tileGradient(i, 10));
+                iv.setPadding(dp(8), dp(8), dp(8), dp(8));
+                tile.addView(iv, new LinearLayout.LayoutParams(dp(40), dp(40)));
+
+                LinearLayout tx = box(true);
+                tx.setPadding(dp(9), 0, 0, 0);
+                TextView t1 = label(qaTitles[i], 13f, false, Color.WHITE);
+                t1.setTypeface(bodySemiBold);
+                singleLine(t1);
+                TextView t2 = label(qaSubs[i], 11f, false, 0xbcdbf2FF);
+                singleLine(t2);
+                tx.addView(t1);
+                tx.addView(t2);
+                tile.addView(tx, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                if (c == 1) tp.leftMargin = dp(8);
+                row.addView(tile, tp);
+            }
+            LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rp.bottomMargin = dp(8);
+            contentContainer.addView(row, rp);
+        }
+
+        // Section: Featured / Recently Added Carousel (Apple Music square cards)
+        LinearLayout secHead = box(false);
+        secHead.setPadding(dp(2), dp(8), dp(2), dp(8));
+        secHead.addView(label("Featured & recent", 18f, true, Color.WHITE),
+            new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView showAll = label("Local \u203a", 13f, false, accentColor());
+        showAll.setOnClickListener(v -> { activeTab = TAB_LOCAL; buildShell(); });
+        secHead.addView(showAll);
+        contentContainer.addView(secHead);
+
+        HorizontalScrollView cardScroll = new HorizontalScrollView(this);
+        cardScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout strip = box(false);
+
+        List<Uri> localItems = filteredTracks(homeFilter == 2, homeFilter == 3, "");
+        if (!localItems.isEmpty()) {
+            int count = Math.min(8, localItems.size());
+            for (int i = 0; i < count; i++) {
+                Uri uri = localItems.get(i);
+                Bitmap cov = player.cover() != null && uri.equals(player.current()) ? player.cover() : player.covers.get(uri);
+                String t = player.titles.getOrDefault(uri, "Audio");
+                String a = player.artists.getOrDefault(uri, "Local file");
+                strip.addView(squareAlbumCard(t, a, cov, i, () -> {
+                    player.select(player.tracks.indexOf(uri));
+                    setNowPlayingOpen(true);
+                }), cardParams(i > 0));
+            }
+        } else {
+            // Showcase Echofern-themed discovery cards matching desktop studio-home.png
+            String[][] samples = {
+                {"Add Your Music", "Import MP3, FLAC, WAV", "Music"},
+                {"Studio 95", "Classic blue glass", "Wave"},
+                {"Pine Bay", "Deep forest tint", "Star"},
+                {"Sunset FM", "Warm evening glow", "Heart"}
+            };
+            for (int i = 0; i < samples.length; i++) {
+                final int idx = i;
+                strip.addView(squareAlbumCard(samples[i][0], samples[i][1], icon(samples[i][2]), i, () -> {
+                    if (idx == 0) pickFiles();
+                    else {
+                        theme = idx - 1;
+                        seaGlass = false;
+                        getPreferences(0).edit().putInt("theme", theme).putBoolean("sea_glass", false).apply();
+                        buildShell();
+                    }
+                }), cardParams(i > 0));
+            }
+        }
+        cardScroll.addView(strip);
+        contentContainer.addView(cardScroll);
+
+        // Quick Import banner when library is empty
+        if (player == null || player.tracks.isEmpty()) {
+            LinearLayout cta = box(false);
+            cta.setBackground(cardGlass(18));
+            cta.setPadding(dp(14), dp(14), dp(14), dp(14));
+            LinearLayout tx = box(true);
+            TextView t1 = label("Your music, here", 16f, true, Color.WHITE);
+            TextView t2 = label("Add audio files from your phone with real cover art & background playback.", 12f, false, 0xc8e4f6FF);
+            tx.addView(t1);
+            tx.addView(t2);
+            cta.addView(tx, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            Button add = pillButton("Add files", true, this::pickFiles);
+            LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40));
+            ap.leftMargin = dp(10);
+            cta.addView(add, ap);
+            LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            cp.topMargin = dp(14);
+            contentContainer.addView(cta, cp);
+        }
+    }
+
+    private LinearLayout.LayoutParams cardParams(boolean gap) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(136), ViewGroup.LayoutParams.WRAP_CONTENT);
+        if (gap) lp.leftMargin = dp(10);
+        return lp;
+    }
+
+    private View squareAlbumCard(String title, String sub, Bitmap artBmp, int variant, Runnable onClick) {
+        LinearLayout card = box(true);
+        card.setBackground(ripple(cardGlass(16)));
+        card.setPadding(dp(8), dp(8), dp(8), dp(10));
+        addPressZoom(card, 1.036f);
+        card.setOnClickListener(v -> onClick.run());
+
+        ImageView img = new ImageView(this);
+        img.setBackground(tileGradient(variant, 12));
+        if (artBmp != null) {
+            img.setImageBitmap(artBmp);
+            img.setScaleType(artBmp.getWidth() > 128 ? ImageView.ScaleType.CENTER_CROP : ImageView.ScaleType.FIT_CENTER);
+            if (artBmp.getWidth() <= 128) img.setPadding(dp(20), dp(20), dp(20), dp(20));
+        }
+        card.addView(img, new LinearLayout.LayoutParams(dp(120), dp(120)));
+
+        TextView t1 = label(title, 13f, false, Color.WHITE);
+        t1.setTypeface(bodySemiBold);
+        singleLine(t1);
+        t1.setPadding(dp(2), dp(8), dp(2), 0);
+        TextView t2 = label(sub, 11f, false, 0xbcdbf2FF);
+        singleLine(t2);
+        t2.setPadding(dp(2), dp(1), dp(2), 0);
+        card.addView(t1);
+        card.addView(t2);
+        return card;
+    }
+
+    private void renderSearch() {
+        searchInput = new EditText(this);
+        searchInput.setSingleLine();
+        searchInput.setHint("Artists, songs, albums, or local files");
+        searchInput.setHintTextColor(0xb8d8efFF);
+        searchInput.setTextColor(Color.WHITE);
+        searchInput.setTextSize(15f);
+        searchInput.setBackground(glassPanel(0x98, 0xc8, 18, 0x44ffffff));
+        searchInput.setPadding(dp(16), dp(12), dp(16), dp(12));
+        searchInput.setText(searchQuery);
+        searchInput.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        searchInput.setOnEditorActionListener((v, a, e) -> {
+            if (a == EditorInfo.IME_ACTION_SEARCH) {
+                searchQuery = searchInput.getText().toString();
+                if (player != null) player.recordSearch(searchQuery);
+                renderActiveTab();
+                return true;
+            }
+            return false;
+        });
+        searchInput.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            public void afterTextChanged(Editable s) { searchQuery = s.toString(); }
+        });
+        LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
+        ip.bottomMargin = dp(10);
+        contentContainer.addView(searchInput, ip);
+
+        LinearLayout providers = box(false);
+        Button sp = pillButton("Search Spotify \u2197", false, () -> {
+            String q = searchInput.getText().toString().trim();
+            if (player != null && !q.isEmpty()) player.recordSearch(q);
+            openOnline(true, q);
+        });
+        Button yt = pillButton("Search YouTube \u2197", false, () -> {
+            String q = searchInput.getText().toString().trim();
+            if (player != null && !q.isEmpty()) player.recordSearch(q);
+            openOnline(false, q);
+        });
+        LinearLayout.LayoutParams p1 = new LinearLayout.LayoutParams(0, dp(42), 1f);
+        LinearLayout.LayoutParams p2 = new LinearLayout.LayoutParams(0, dp(42), 1f);
+        p2.leftMargin = dp(8);
+        providers.addView(sp, p1);
+        providers.addView(yt, p2);
+        LinearLayout.LayoutParams pvp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pvp.bottomMargin = dp(14);
+        contentContainer.addView(providers, pvp);
+
+        if (player != null && !player.recentSearches.isEmpty()) {
+            contentContainer.addView(label("Recent searches", 15f, true, Color.WHITE));
+            HorizontalScrollView hsv = new HorizontalScrollView(this);
+            hsv.setHorizontalScrollBarEnabled(false);
+            LinearLayout chips = box(false);
+            for (int i = 0; i < player.recentSearches.size(); i++) {
+                String term = player.recentSearches.get(i);
+                Button chip = pillButton(term, false, () -> {
+                    searchQuery = term;
+                    renderActiveTab();
+                });
+                LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(34));
+                if (i > 0) cp.leftMargin = dp(6);
+                chips.addView(chip, cp);
+            }
+            hsv.addView(chips);
+            LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            hp.topMargin = dp(6);
+            hp.bottomMargin = dp(14);
+            contentContainer.addView(hsv, hp);
+        }
+
+        List<Uri> matches = filteredTracks(false, false, searchQuery);
+        contentContainer.addView(label("Local matches (" + matches.size() + ")", 15f, true, Color.WHITE));
+        if (matches.isEmpty()) {
+            contentContainer.addView(emptyCard("Search local or online",
+                "Try a track name, or jump straight to Spotify or YouTube above.", "Search"));
+        } else {
+            for (Uri uri : matches) contentContainer.addView(trackRow(uri));
+        }
+    }
+
+    private void renderLibrary() {
+        String[] rows = {"Favorites", "Local Tracks", "Recently Played", "Import Audio Files"};
+        String[] icons = {"Heart", "Music", "Clock", "Plus"};
+        String[] counts = {
+            (player == null ? 0 : player.hearts.size()) + " tracks",
+            (player == null ? 0 : player.tracks.size()) + " tracks",
+            (player == null ? 0 : player.recentUris.size()) + " tracks",
+            "MP3, FLAC, M4A, WAV"
+        };
+        Runnable[] actions = {
+            () -> { localHeartsOnly = true; activeTab = TAB_LOCAL; buildShell(); },
+            () -> { localHeartsOnly = false; activeTab = TAB_LOCAL; buildShell(); },
+            () -> { homeFilter = 3; activeTab = TAB_HOME; buildShell(); },
+            this::pickFiles
+        };
+
+        LinearLayout group = box(true);
+        group.setBackground(cardGlass(20));
+        group.setPadding(dp(6), dp(6), dp(6), dp(6));
+        for (int i = 0; i < rows.length; i++) {
+            final int idx = i;
+            LinearLayout r = box(false);
+            r.setPadding(dp(12), dp(12), dp(12), dp(12));
+            r.setBackground(ripple(new ColorDrawable(Color.TRANSPARENT)));
+            r.setOnClickListener(v -> actions[idx].run());
+            ImageView iv = iconView(icons[i], 26);
+            iv.setBackground(tileGradient(i, 8));
+            iv.setPadding(dp(4), dp(4), dp(4), dp(4));
+            r.addView(iv, new LinearLayout.LayoutParams(dp(36), dp(36)));
+            TextView tv = label(rows[i], 15.5f, false, Color.WHITE);
+            tv.setTypeface(bodySemiBold);
+            tv.setPadding(dp(12), 0, 0, 0);
+            r.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            r.addView(label(counts[i] + "  \u203a", 12.5f, false, 0xbcdbf2FF));
+            group.addView(r);
+        }
+        contentContainer.addView(group);
+
+        // Theme & Glass Settings (matching desktop Studio 95 blue default + Sea Glass option)
+        LinearLayout.LayoutParams secP = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        secP.topMargin = dp(18);
+        secP.bottomMargin = dp(8);
+        contentContainer.addView(label("Appearance", 17f, true, Color.WHITE), secP);
+
+        LinearLayout themeRow = box(false);
+        for (int i = 0; i < THEMES.length; i++) {
+            final int idx = i;
+            Button tb = pillButton(THEMES[i], theme == idx && !(idx == 0 && seaGlass), () -> {
+                theme = idx;
+                if (idx != 0) seaGlass = false;
+                getPreferences(0).edit().putInt("theme", theme).putBoolean("sea_glass", seaGlass).apply();
+                buildShell();
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(42), 1f);
+            if (i > 0) lp.leftMargin = dp(8);
+            themeRow.addView(tb, lp);
+        }
+        contentContainer.addView(themeRow);
+
+        LinearLayout tintRow = box(false);
+        tintRow.setBackground(cardGlass(16));
+        tintRow.setPadding(dp(14), dp(12), dp(14), dp(12));
+        LinearLayout tx = box(true);
+        tx.addView(label("Sea Glass tint", 14.5f, false, Color.WHITE));
+        tx.addView(label("Optional aqua glass for Studio 95", 11.5f, false, 0xbcdbf2FF));
+        tintRow.addView(tx, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Button toggle = pillButton(seaGlass ? "On" : "Off", seaGlass, () -> {
+            theme = 0;
+            seaGlass = !seaGlass;
+            getPreferences(0).edit().putInt("theme", theme).putBoolean("sea_glass", seaGlass).apply();
+            buildShell();
+        });
+        tintRow.addView(toggle);
+        LinearLayout.LayoutParams trp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        trp.topMargin = dp(10);
+        contentContainer.addView(tintRow, trp);
+    }
+
+    private void renderLocal() {
+        LinearLayout top = box(false);
+        Button allBtn = pillButton("All tracks", !localHeartsOnly, () -> {
+            localHeartsOnly = false;
+            renderActiveTab();
+        });
+        Button favBtn = pillButton("Favorites", localHeartsOnly, () -> {
+            localHeartsOnly = true;
+            renderActiveTab();
+        });
+        Button addBtn = pillButton("+ Add", true, this::pickFiles);
+        LinearLayout.LayoutParams b1 = new LinearLayout.LayoutParams(0, dp(38), 1f);
+        LinearLayout.LayoutParams b2 = new LinearLayout.LayoutParams(0, dp(38), 1f);
+        b2.leftMargin = dp(6);
+        LinearLayout.LayoutParams b3 = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38));
+        b3.leftMargin = dp(6);
+        top.addView(allBtn, b1);
+        top.addView(favBtn, b2);
+        top.addView(addBtn, b3);
+        contentContainer.addView(top);
+
+        List<Uri> items = filteredTracks(localHeartsOnly, false, "");
+        localStatus = label(items.size() == 1 ? "1 local track" : items.size() + " local tracks", 12.5f, false, 0xccebf7FF);
+        localStatus.setPadding(dp(2), dp(8), dp(2), dp(6));
+        contentContainer.addView(localStatus);
+
+        if (items.isEmpty()) {
+            contentContainer.addView(emptyCard(
+                localHeartsOnly ? "No favorites yet" : "Your music, here",
+                "Tap + Add to pick audio files from your device.", "Music"));
+        } else {
+            for (Uri uri : items) contentContainer.addView(trackRow(uri));
+        }
+    }
+
+    private View emptyCard(String title, String sub, String iconName) {
+        LinearLayout box = box(true);
+        box.setGravity(Gravity.CENTER);
+        box.setBackground(cardGlass(22));
+        box.setPadding(dp(20), dp(34), dp(20), dp(34));
+        ImageView iv = iconView(iconName, 56);
+        box.addView(iv);
+        TextView t1 = label(title, 18f, true, Color.WHITE);
+        t1.setPadding(0, dp(12), 0, dp(4));
+        TextView t2 = label(sub, 13f, false, 0xbcdbf2FF);
+        t2.setGravity(Gravity.CENTER);
+        box.addView(t1);
+        box.addView(t2);
+        Button add = pillButton("Add audio files", true, this::pickFiles);
+        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(dp(168), dp(44));
+        bp.topMargin = dp(16);
+        box.addView(add, bp);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(8);
+        box.setLayoutParams(lp);
+        return box;
+    }
+
+    private View trackRow(Uri uri) {
+        boolean selected = player != null && uri.equals(player.current());
+        boolean heart = player != null && player.isHearted(uri);
+        String title = player != null ? player.titles.getOrDefault(uri, "Audio") : "Audio";
+        String artist = player != null ? player.artists.getOrDefault(uri, "Local file") : "Local file";
+        Long dur = player != null ? player.durations.get(uri) : null;
+        Bitmap cov = player != null ? player.covers.get(uri) : null;
+
+        LinearLayout row = box(false);
+        row.setBackground(ripple(selected ? glassPanel(0x9a, 0xd8, 16, accentColor()) : cardGlass(16)));
+        row.setPadding(dp(8), dp(8), dp(8), dp(8));
+        addPressZoom(row, 1.018f);
+        row.setOnClickListener(v -> {
+            if (player == null) return;
+            if (selected) player.toggle();
+            else player.select(player.tracks.indexOf(uri));
+        });
+        row.setOnLongClickListener(v -> {
+            new AlertDialog.Builder(Home.this)
+                .setTitle(title)
+                .setMessage("Remove from Echofern? The original file stays on your device.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Remove", (d, k) -> {
+                    if (player != null) {
+                        player.remove(uri);
+                        renderActiveTab();
+                    }
+                }).show();
+            return true;
+        });
+
+        ImageView thumb = new ImageView(this);
+        thumb.setBackground(tileGradient(Math.abs(title.hashCode()), 10));
+        if (cov != null) {
+            thumb.setImageBitmap(cov);
+            thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        } else {
+            thumb.setImageBitmap(icon(selected ? "Wave" : "Music"));
+            thumb.setPadding(dp(8), dp(8), dp(8), dp(8));
+        }
+        row.addView(thumb, new LinearLayout.LayoutParams(dp(44), dp(44)));
+
+        LinearLayout meta = box(true);
+        meta.setPadding(dp(10), 0, dp(6), 0);
+        TextView t1 = label(title, 14.5f, false, selected ? accentColor() : Color.WHITE);
+        t1.setTypeface(bodySemiBold);
+        singleLine(t1);
+        String sub = artist + (dur != null && dur > 0 ? "  \u00b7  " + clock(dur.intValue()) : "");
+        TextView t2 = label(sub, 12f, false, 0xbcdbf2FF);
+        singleLine(t2);
+        meta.addView(t1);
+        meta.addView(t2);
+        row.addView(meta, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        ImageButton star = new ImageButton(this);
+        star.setImageBitmap(icon("Heart"));
+        star.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        star.setPadding(dp(10), dp(10), dp(10), dp(10));
+        star.setContentDescription(heart ? "Unfavorite" : "Favorite");
+        star.setBackground(ripple(heart ? activePill(18) : glassPanel(0x55, 0x88, 18, 0x2cffffff), heart));
+        addPressZoom(star, 1.09f);
+        star.setOnClickListener(v -> {
+            if (player != null) {
+                player.toggleHeart(uri);
+                renderActiveTab();
+            }
+        });
+        row.addView(star, new LinearLayout.LayoutParams(dp(38), dp(38)));
+
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(6);
+        row.setLayoutParams(lp);
+        return row;
+    }
+
+    private List<Uri> filteredTracks(boolean heartsOnly, boolean recentOnly, String filter) {
+        List<Uri> out = new ArrayList<>();
+        if (player == null) return out;
+        String q = filter == null ? "" : filter.trim().toLowerCase(Locale.ROOT);
+        if (recentOnly) {
+            for (String key : player.recentUris) {
+                Uri u = Uri.parse(key);
+                if (player.tracks.contains(u)) out.add(u);
+            }
+            return out;
+        }
+        for (Uri uri : player.tracks) {
+            if (heartsOnly && !player.isHearted(uri)) continue;
+            if (!q.isEmpty()) {
+                String t = player.titles.getOrDefault(uri, "").toLowerCase(Locale.ROOT);
+                String a = player.artists.getOrDefault(uri, "").toLowerCase(Locale.ROOT);
+                if (!t.contains(q) && !a.contains(q)) continue;
+            }
+            out.add(uri);
+        }
+        return out;
+    }
+
     private void refresh() {
-        ViewGroup keys=(ViewGroup)play.getParent();
-        for (int i=0;i<keys.getChildCount();i++) keys.getChildAt(i).setEnabled(player!=null);
-        if (player==null) return;
-        String text=query.getText().toString().trim().toLowerCase(Locale.ROOT);
-        visible.clear();
-        for (Uri uri:player.tracks)
-            if ((!liked || player.hearts.contains(uri.toString())) && player.titles.get(uri).toLowerCase(Locale.ROOT).contains(text)) visible.add(uri);
-        ((BaseAdapter)tracks.getAdapter()).notifyDataSetChanged();
-        tracks.setVisibility(visible.isEmpty()?View.GONE:View.VISIBLE);
-        empty.setVisibility(visible.isEmpty()?View.VISIBLE:View.GONE);
-        ((TextView)empty.getChildAt(1)).setText(!text.isEmpty()?"No local matches":liked?"No favorites yet":"Your music, here");
-        status.setText(!player.error.isEmpty()?player.error:visible.size()==1?"1 local track":visible.size()+" local tracks");
-        tint(library,!liked); tint(hearts,liked);
-        tint(shuffle,player.shuffle); tint(repeat,player.repeat);
-        now.setText(player.title());
-        play.setImageBitmap(icon(player.playing()?"Pause":"Play"));
-        play.setContentDescription(player.playing()?"Pause":"Play");
-        progress.setEnabled(player.ready);
-        if (!player.ready) { progress.setProgress(0); time.setText("0:00 / 0:00"); }
+        if (miniTitle == null || fullTitle == null) return;
+        boolean hasPlayer = (player != null);
+        boolean playing = hasPlayer && player.playing();
+        Bitmap cov = hasPlayer ? player.cover() : null;
+        String t = hasPlayer ? player.title() : "Not Playing";
+        String a = hasPlayer ? player.artist() : "Echofern";
+        String al = hasPlayer ? player.album() : THEMES[theme];
+
+        miniTitle.setText(t);
+        miniSub.setText(hasPlayer && player.current() != null ? a : "Tap to open player");
+        miniPlay.setImageBitmap(icon(playing ? "Pause" : "Play"));
+        miniPlay.setContentDescription(playing ? "Pause" : "Play");
+        if (cov != null) {
+            miniArt.setImageBitmap(cov);
+            miniArt.setPadding(0, 0, 0, 0);
+            miniArt.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        } else {
+            miniArt.setImageBitmap(icon(playing ? "Wave" : "Music"));
+            miniArt.setPadding(dp(7), dp(7), dp(7), dp(7));
+            miniArt.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        }
+
+        fullTitle.setText(t);
+        fullArtist.setText(a);
+        fullAlbum.setText(al);
+        fullPlay.setImageBitmap(icon(playing ? "Pause" : "Play"));
+        fullPlay.setContentDescription(playing ? "Pause" : "Play");
+        if (cov != null) {
+            fullArt.setImageBitmap(cov);
+            fullArt.setPadding(0, 0, 0, 0);
+            fullArt.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        } else {
+            fullArt.setImageBitmap(icon(playing ? "Wave" : "Music"));
+            fullArt.setPadding(dp(36), dp(36), dp(36), dp(36));
+            fullArt.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        }
+        boolean hearted = hasPlayer && player.isHearted(player.current());
+        fullHeart.setBackground(ripple(hearted ? activePill(23) : glassPanel(0x70, 0xaa, 23, 0x32ffffff), hearted));
+        boolean shuf = hasPlayer && player.shuffle;
+        boolean rep = hasPlayer && player.repeat;
+        fullShuffle.setBackground(ripple(shuf ? activePill(23) : glassPanel(0x70, 0xaa, 23, 0x32ffffff), shuf));
+        fullRepeat.setBackground(ripple(rep ? activePill(23) : glassPanel(0x70, 0xaa, 23, 0x32ffffff), rep));
+        fullSeek.setEnabled(hasPlayer && player.ready);
+        if (!hasPlayer || !player.ready) {
+            miniBar.setProgress(0);
+            fullSeek.setProgress(0);
+            fullElapsed.setText("0:00");
+            fullRemaining.setText("-0:00");
+        }
+        if (localStatus != null && hasPlayer && !player.error.isEmpty()) {
+            localStatus.setText(player.error);
+        }
     }
-    private void online(boolean spotify) {
-        String term=Uri.encode(query.getText().toString().trim());
-        String url=spotify?"https://open.spotify.com/search/"+term:term.isEmpty()?"https://www.youtube.com/":"https://www.youtube.com/results?search_query="+term;
-        try { startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url))); }
-        catch (ActivityNotFoundException e) { toast("Install a browser to open this service."); }
+
+    private void openOnline(boolean spotify, String termRaw) {
+        String term = Uri.encode(termRaw == null ? "" : termRaw.trim());
+        String url = spotify
+            ? "https://open.spotify.com/search/" + term
+            : (term.isEmpty() ? "https://www.youtube.com/" : "https://www.youtube.com/results?search_query=" + term);
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(this, "Install a browser to open this service.", Toast.LENGTH_SHORT).show();
+        }
     }
-    private void toast(String message) { Toast.makeText(this,message,Toast.LENGTH_SHORT).show(); }
-    private void pick() {
-        Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("audio/*")
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION).putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);
-        try { startActivityForResult(i,7); }
-        catch (ActivityNotFoundException e) { toast("No file picker available."); }
+
+    private void pickFiles() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("audio/*")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+            .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        try {
+            startActivityForResult(i, 7);
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(this, "No file picker available.", Toast.LENGTH_SHORT).show();
+        }
     }
-    protected void onActivityResult(int request,int result,Intent data) {
-        super.onActivityResult(request,result,data);
+
+    protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
         if (request != 7 || result != RESULT_OK || data == null) return;
         if (player == null) pendingFiles = data;
         else importFiles(data);
     }
+
     private void importFiles(Intent data) {
         ClipData clip = data.getClipData();
-        for (int i=0; i<(clip==null?1:clip.getItemCount());i++) {
-            Uri uri=clip==null?data.getData():clip.getItemAt(i).getUri();
-            if (uri==null || !"content".equals(uri.getScheme())) continue;
+        for (int i = 0; i < (clip == null ? 1 : clip.getItemCount()); i++) {
+            Uri uri = clip == null ? data.getData() : clip.getItemAt(i).getUri();
+            if (uri == null || !"content".equals(uri.getScheme())) continue;
             try {
-                getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
                 player.add(uri);
-            } catch (SecurityException e) { toast("Choose a file with persistent read access."); }
+            } catch (SecurityException e) {
+                Toast.makeText(this, "Choose a file with persistent read access.", Toast.LENGTH_SHORT).show();
+            }
         }
-        liked=false;
-        query.setText("");
         player.save();
+        activeTab = TAB_LOCAL;
+        localHeartsOnly = false;
+        buildShell();
     }
 }
