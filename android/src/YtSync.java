@@ -323,9 +323,9 @@ final class YtSync {
     // Fetch playlist items from YouTube Data API v3 (when API key is provided)
     static List<Entry> fetchPlaylistItems(String playlistId, String apiKey) throws Exception {
         List<Entry> items = new ArrayList<>();
+        Set<String> seenTokens = new HashSet<>();
         String pageToken = "";
-        int pages = 0;
-        while (pages < 5) {
+        while (true) {
             StringBuilder urlStr = new StringBuilder("https://www.googleapis.com/youtube/v3/playlistItems")
                 .append("?part=snippet&maxResults=50&playlistId=").append(URLEncoder.encode(playlistId, "UTF-8"))
                 .append("&key=").append(URLEncoder.encode(apiKey, "UTF-8"));
@@ -352,8 +352,7 @@ final class YtSync {
                 }
             }
             pageToken = root.optString("nextPageToken", "");
-            if (pageToken.isEmpty()) break;
-            pages++;
+            if (pageToken.isEmpty() || !seenTokens.add(pageToken)) break;
         }
         return items;
     }
