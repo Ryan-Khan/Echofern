@@ -113,10 +113,10 @@ public final class Home extends Activity {
 
     protected void onCreate(Bundle b) {
         super.onCreate(b);
-        pixel = Typeface.createFromAsset(getAssets(), "Monocraft.otf");
-        bodyFont = Typeface.create("sans-serif", Typeface.NORMAL);
-        bodyMedium = Typeface.create("sans-serif-medium", Typeface.NORMAL);
-        bodySemiBold = Typeface.create("sans-serif-medium", Typeface.BOLD);
+        pixel = Typeface.createFromAsset(getAssets(), "Monocraft-Bold.otf");
+        bodyFont = Typeface.createFromAsset(getAssets(), "SpotifyMixUI-Regular.ttf");
+        bodyMedium = Typeface.createFromAsset(getAssets(), "SpotifyMixUI-Bold.ttf");
+        bodySemiBold = Typeface.createFromAsset(getAssets(), "SpotifyMixUI-Bold.ttf");
         SharedPreferences p = getPreferences(0);
         theme = p.getInt("theme", 0) % THEMES.length;
         seaGlass = p.getBoolean("sea_glass", false);
@@ -433,7 +433,8 @@ public final class Home extends Activity {
 
         LinearLayout meta = box(true);
         meta.setPadding(dp(10), 0, dp(8), 0);
-        miniTitle = label("Not Playing", 14f, true, Color.WHITE);
+        miniTitle = label("Not Playing", 14f, false, Color.WHITE);
+        miniTitle.setTypeface(bodySemiBold);
         singleLine(miniTitle);
         miniSub = label("Tap to open player", 11.5f, false, 0xd0e8ffFF);
         singleLine(miniSub);
@@ -504,7 +505,8 @@ public final class Home extends Activity {
                 }
             });
             ImageView iv = iconView(icons[i], 22);
-            TextView tv = label(labels[i], 10.5f, on, on ? inkColor() : 0xddebf7FF);
+            TextView tv = label(labels[i], 10.5f, false, on ? inkColor() : 0xddebf7FF);
+            tv.setTypeface(on ? bodySemiBold : bodyFont);
             tv.setGravity(Gravity.CENTER);
             LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -611,8 +613,10 @@ public final class Home extends Activity {
         col.addView(fullSeek, skp);
 
         LinearLayout times = box(false);
-        fullElapsed = label("0:00", 11.5f, true, 0xccebf7FF);
-        fullRemaining = label("-0:00", 11.5f, true, 0xccebf7FF);
+        fullElapsed = label("0:00", 11.5f, false, 0xccebf7FF);
+        fullElapsed.setTypeface(bodyFont);
+        fullRemaining = label("-0:00", 11.5f, false, 0xccebf7FF);
+        fullRemaining.setTypeface(bodyFont);
         times.addView(fullElapsed, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         times.addView(fullRemaining);
         col.addView(times, new LinearLayout.LayoutParams(
@@ -912,6 +916,7 @@ public final class Home extends Activity {
         searchInput.setHintTextColor(0xb8d8efFF);
         searchInput.setTextColor(Color.WHITE);
         searchInput.setTextSize(15f);
+        searchInput.setTypeface(bodyFont);
         searchInput.setBackground(glassPanel(0x98, 0xc8, 18, 0x44ffffff));
         searchInput.setPadding(dp(16), dp(12), dp(16), dp(12));
         searchInput.setText(searchQuery);
