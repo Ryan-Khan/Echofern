@@ -301,7 +301,11 @@ impl Desk {
         setting_hint(ui, &self.youtube.message);
         setting_hint(
             ui,
-            "Sync now scans your YouTube library and imports only music playlists & songs.",
+            "Sync now scans your YouTube library + Liked Music and imports only music playlists & songs.",
+        );
+        setting_hint(
+            ui,
+            "Tip: To include YouTube Mixes (My Mix, Supermix), open the Mix on YouTube, click Save to Library, then tap Sync now.",
         );
         if lib.playlists.is_empty() {
             para(
