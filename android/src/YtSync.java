@@ -265,16 +265,31 @@ final class YtSync {
             if (variantMismatch) continue;
 
             int other = 0;
+            int meaningfulOther = 0;
+            Set<String> extraIgnored = new HashSet<>(Arrays.asList(
+                "full", "song", "version", "remastered", "explicit", "clean",
+                "album", "single", "prod", "by", "original", "topic", "vevo",
+                "music", "records"
+            ));
             for (String w : title) {
-                if (!song.contains(w) && !artist.contains(w)) other++;
+                if (!song.contains(w) && !artist.contains(w)) {
+                    other++;
+                    if (!extraIgnored.contains(w)) meaningfulOther++;
+                }
             }
-            if (other > 0 && !(other == 1 && title.contains("music"))) continue;
-
-            int rank = 10 * song.size()
-                + (named ? 4 : 0)
-                + (other == 0 ? 2 : 0)
-                + (song.equals(title) ? 1 : 0)
-                + (c.isLocal ? 3 : 0); // Prefer instant local playback if tied!
+            int rank;
+            if (other == 0 || (other == 1 && title.contains("music"))) {
+                rank = 100 + 10 * song.size()
+                    + (named ? 4 : 0)
+                    + (other == 0 ? 2 : 0)
+                    + (song.equals(title) ? 1 : 0)
+                    + (c.isLocal ? 3 : 0);
+            } else if (meaningfulOther <= 2) {
+                // Fallback: match by song name + singer even with extra YouTube tags
+                rank = 10 * song.size() + (named ? 4 : 0) + (c.isLocal ? 3 : 0);
+            } else {
+                continue;
+            }
             if (rank > bestScore) {
                 bestScore = rank;
                 best = c;

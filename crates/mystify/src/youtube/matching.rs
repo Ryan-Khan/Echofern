@@ -220,13 +220,41 @@ pub(super) fn choose(item: &Entry, tracks: Vec<Track>) -> Option<Track> {
             .iter()
             .filter(|w| !song.contains(w) && !artist.contains(w))
             .count();
-        if other > 0 && !(other == 1 && title.contains(&"music")) {
-            continue;
-        }
-        let rank = 10 * song.len()
-            + 4 * usize::from(named)
-            + 2 * usize::from(other == 0)
-            + usize::from(song == title);
+        let rank = if other == 0 || (other == 1 && title.contains(&"music")) {
+            100 + 10 * song.len()
+                + 4 * usize::from(named)
+                + 2 * usize::from(other == 0)
+                + usize::from(song == title)
+        } else {
+            // Fallback: match on song name + singer even when YouTube has extra tags (e.g., "full song", "2024", "remastered").
+            let extra_ignored = [
+                "full",
+                "song",
+                "version",
+                "remastered",
+                "explicit",
+                "clean",
+                "album",
+                "single",
+                "prod",
+                "by",
+                "original",
+                "topic",
+                "vevo",
+                "music",
+                "records",
+            ];
+            let meaningful_other = title
+                .iter()
+                .filter(|w| {
+                    !song.contains(w) && !artist.contains(w) && !extra_ignored.contains(w)
+                })
+                .count();
+            if meaningful_other > 2 {
+                continue;
+            }
+            10 * song.len() + 4 * usize::from(named)
+        };
         if rank > score {
             score = rank;
             best = Some(track)
@@ -325,5 +353,18 @@ mod tests {
         ];
         assert!(!looks_like_music_playlist("Favorites", &mixed_junk));
         assert!(!looks_like_music_playlist("Empty list", &[]));
+    }
+
+    #[test]
+    fn fallback_matches_by_song_name_and_singer() {
+        let video = entry("Aurora Blue - Snowfall (Full Song Remastered 2024)", "Label");
+        let good = candidate("Snowfall", "Aurora Blue");
+        let wrong_artist = candidate("Snowfall", "Someone Else");
+        assert_eq!(
+            choose(&video, vec![wrong_artist, good])
+                .unwrap()
+                .artist_names,
+            "Aurora Blue"
+        );
     }
 }
