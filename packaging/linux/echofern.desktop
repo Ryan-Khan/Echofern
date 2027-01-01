@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Echofern
+GenericName=Music Player
+Comment=Listen with Spotify and sync YouTube playlists
+Exec=echofern
+Icon=echofern
+Terminal=false
+Categories=AudioVideo;Audio;Music;Player;
+Keywords=spotify;youtube;playlist;music;
+StartupWMClass=echofern
