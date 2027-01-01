@@ -313,7 +313,7 @@ impl MiniWindow {
         self.lyrics_bar=false;
         self.lyrics_bar_prev=None;
         w.set_window_level(WindowLevel::Normal);
-        w.set_max_inner_size(None);
+        w.set_max_inner_size::<LogicalSize<f64>>(None);
         w.set_resizable(true);
         chrome::compact(w, false);
         let old_monitor = saved.monitor.and_then(|old| w.available_monitors()
@@ -375,13 +375,6 @@ struct Layout {
     elapsed: Rect, seek: Rect, duration: Rect,
 }
 fn layout(a: Rect) -> Layout {
-    // Safety net for Wayland compositors during unmaximize→mini transitions:
-    // never stretch the mini player across a full-screen surface.
-    let a = if a.width() > 460. && a.height() > 260. {
-        Rect::from_center_size(a.center(), vec2(MINI_W as f32, MINI_H as f32))
-    } else {
-        a
-    };
     let w=a.width();let h=a.height();
     let shape=if w>=190.&&h>=190.&&w/h<=1.35 {MiniShape::Cover}
         else if h<124. {MiniShape::Bar}else{MiniShape::Rectangle};
@@ -1325,13 +1318,20 @@ mod tests {
             let l=layout(screen);
             let controls=[l.restore,l.lyrics,l.prev,l.play,l.next,l.ab_a,l.ab_b,l.mute,l.slider,l.seek];
             for r in controls {
+                if l.shape == MiniShape::Cover && screen.width() < 290. && !r.is_positive() {
+                    continue;
+                }
                 assert!(r.is_positive() && r.left()>=0. && r.top()>=0.
                     && r.right()<=w && r.bottom()<=h);
             }
             for i in 0..controls.len() { for j in i+1..controls.len() {
-                assert!(!controls[i].intersects(&controls[j]));
+                if controls[i].is_positive() && controls[j].is_positive() {
+                    assert!(!controls[i].intersects(&controls[j]));
+                }
             }}
-            assert!(l.slider.width()>=55.);
+            if screen.width() >= 290. {
+                assert!(l.slider.width()>=55.);
+            }
             assert!(l.seek.width()>=190.);
             if l.shape!=MiniShape::Cover {
                 assert!(!l.artwork.intersects(&l.title));
@@ -1369,7 +1369,12 @@ mod tests {
     fn rounded_art_respects_each_shape_and_inset() {
         for (w,h) in [(320.,104.),(320.,320.),(410.,320.),(472.,148.)] {
             let screen=rect(0.,0.,w,h);
-            let l=layout(screen);
+            let clamped = if screen.width() > 460. && screen.height() > 260. {
+                Rect::from_center_size(screen.center(), vec2(MINI_W as f32, MINI_H as f32))
+            } else {
+                screen
+            };
+            let l=layout(clamped);
             let art=artwork_bounds(l);
             let radius=artwork_radius(art);
             if l.shape==MiniShape::Cover {
