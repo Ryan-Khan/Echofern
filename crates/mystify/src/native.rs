@@ -162,18 +162,6 @@ pub fn pick_image() -> Option<String> {
     )
 }
 
-pub fn pick_google_client() -> Option<String> {
-    #[cfg(windows)]
-    return run_dialog_filtered(FOS_FILEMUSTEXIST, Some(("Google Desktop client", "*.json")));
-    #[cfg(target_os = "macos")]
-    return run_dialog(r#"choose file with prompt "Choose Google Desktop OAuth JSON" of type {"public.json"}"#);
-    #[cfg(not(any(windows, target_os = "macos")))]
-    run_dialog(
-        &["--file-selection", "--title=Choose Google Desktop OAuth JSON", "--file-filter=JSON | *.json"],
-        &["--getopenfilename", ".", "*.json"],
-    )
-}
-
 pub fn pick_extension() -> Option<String> {
     #[cfg(windows)]
     return run_dialog(FOS_FILEMUSTEXIST);

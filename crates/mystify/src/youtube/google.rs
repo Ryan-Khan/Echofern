@@ -1,4 +1,4 @@
-//! Google Desktop OAuth with PKCE. No service endpoint comes from a client file.
+//! Google Desktop OAuth with PKCE. The publisher configures one public client for the app.
 use super::*;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine};
 use reqwest::{Client, Url};
@@ -16,10 +16,6 @@ pub(super) struct Credentials {
     client_secret: String,
     #[serde(default)]
     refresh_token: String,
-}
-#[derive(Deserialize)]
-struct Installed {
-    installed: Credentials,
 }
 #[derive(Deserialize)]
 struct Token {
@@ -56,17 +52,33 @@ fn callback(line: &str, state: &str) -> Option<Result<String>> {
     )
 }
 
-/// Only explicit Echofern configuration is eligible for unattended selection.
-pub(super) fn configured_client() -> Option<PathBuf> {
-    if let Some(path) = std::env::var_os("ECHOFERN_GOOGLE_CLIENT").filter(|v| !v.is_empty()) {
-        return Some(path.into());
+// Installed clients cannot keep secrets. Only use credentials dedicated to this desktop app.
+// Runtime values allow development without rebuilding. Never mix two different client pairs.
+fn app_client() -> Result<Credentials> {
+    let (id, secret) = match std::env::var("ECHOFERN_GOOGLE_CLIENT_ID") {
+        Ok(id) => (
+            id,
+            std::env::var("ECHOFERN_GOOGLE_CLIENT_SECRET").unwrap_or_default(),
+        ),
+        Err(_) => (
+            option_env!("ECHOFERN_GOOGLE_CLIENT_ID")
+                .unwrap_or_default()
+                .to_owned(),
+            option_env!("ECHOFERN_GOOGLE_CLIENT_SECRET")
+                .unwrap_or_default()
+                .to_owned(),
+        ),
+    };
+    if id.trim().is_empty() {
+        return Err(
+            "Google sign-in isn't available in this build yet. Check for an Echofern update.",
+        );
     }
-    let base = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
-    let file = base.join("echofern/google-client.json");
-    file.is_file().then_some(file)
+    desktop_client(Credentials {
+        client_id: id.trim().to_owned(),
+        client_secret: secret.trim().to_owned(),
+        refresh_token: String::new(),
+    })
 }
 
 fn desktop_client(mut creds: Credentials) -> Result<Credentials> {
@@ -78,30 +90,10 @@ fn desktop_client(mut creds: Credentials) -> Result<Credentials> {
     Ok(creds)
 }
 
-fn choose_client() -> Result<Credentials> {
-    let file = native::pick_google_client().map(PathBuf::from);
-    load_client(file.ok_or("No file selected. Choose a Desktop client JSON file to continue.")?)
-}
-
-fn load_client(path: PathBuf) -> Result<Credentials> {
-    let data = std::fs::read(path).map_err(|_| "Cannot read the Google client file.")?;
-    let client = serde_json::from_slice::<Installed>(&data)
-        .map_err(|_| "Choose the JSON for a Google OAuth Desktop app.")?;
-    desktop_client(client.installed)
-}
-
-fn authorize(
-    saved: Option<Credentials>,
-    choose: bool,
-) -> Result<(Credentials, String, String, String)> {
-    let creds = if choose {
-        choose_client()?
-    } else if let Some(saved) = saved {
-        desktop_client(saved)?
-    } else if let Some(file) = configured_client() {
-        load_client(file)?
-    } else {
-        return Err("Set up your Google Desktop client first.");
+fn authorize(saved: Option<Credentials>) -> Result<(Credentials, String, String, String)> {
+    let creds = match saved {
+        Some(saved) => desktop_client(saved)?,
+        None => app_client()?,
     };
     let listener =
         TcpListener::bind(("127.0.0.1", 0)).map_err(|_| "Could not open a local sign-in port.")?;
@@ -159,7 +151,6 @@ pub(super) async fn login(
     client: &Client,
     stored: Option<Credentials>,
     interactive: bool,
-    choose: bool,
 ) -> Result<(Credentials, String)> {
     let (mut creds, mut form) = if !interactive {
         let creds = stored.ok_or("Connect YouTube first.")?;
@@ -173,7 +164,7 @@ pub(super) async fn login(
         )
     } else {
         let (creds, code, verifier, redirect) =
-            tokio::task::spawn_blocking(move || authorize(stored, choose))
+            tokio::task::spawn_blocking(move || authorize(stored))
                 .await
                 .map_err(|_| "Sign-in stopped.")??;
         (

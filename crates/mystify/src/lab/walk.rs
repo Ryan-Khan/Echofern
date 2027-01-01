@@ -3426,15 +3426,8 @@ async fn youtube_library_walk() {
     w.save("youtube-connect");
     let connect = w.node("Continue with Google").unwrap().rect;
     assert!(w.find("Enable YouTube API").is_none());
-    w.click("Google client setup");
-    w.wait().await;
-    w.save("youtube-setup");
-    // The taller setup dialog recenters itself, moving the Done button.
+    assert!(w.find("Google client setup").is_none());
     let done = w.node("Done").unwrap().rect;
-    assert!(w.find("Choose JSON and sign in").is_some());
-    let api = w.node("Enable YouTube API").unwrap().rect;
-    let client = w.node("Create desktop client").unwrap().rect;
-    assert!(api.right() < client.left() && connect.bottom() < api.top());
     assert!(done.height() >= 38. && connect.height() >= 40.);
     w.press(vec2(done.left()-3.,done.center().y));
     assert!(w.desk().youtube.picker);

@@ -59,18 +59,10 @@ impl Desk {
         let reduced = ctx.theme.reduce_motion;
         let dt = ctx.dt.clamp(0., 0.05);
         let t = approach(&mut self.youtube.motion, opening, dt, reduced);
-        let setup = approach(
-            &mut self.youtube.setup_motion,
-            self.youtube.setup,
-            dt,
-            reduced,
-        );
         if t == 0. && !opening {
-            self.youtube.setup = false;
-            self.youtube.setup_motion = 0.;
             return;
         }
-        if t < 1. || !opening || (setup > 0. && setup < 1.) {
+        if t < 1. || !opening {
             ctx.request_repaint();
         }
         let screen = ctx.screen;
@@ -78,7 +70,7 @@ impl Desk {
             if self.youtube.library.credentials.is_some() || !self.youtube.message.is_empty() {
                 520.
             } else {
-                390. + 124. * setup
+                360.
             };
         let area = Rect::from_center_size(
             screen.center() + vec2(0., 12. * (1. - t)),
@@ -139,7 +131,7 @@ impl Desk {
                 );
                 let body = sub(area, 22., 64., area.width() - 44., area.height() - 80.);
                 ui.in_rect("song-picker", body, |ui| {
-                    ScrollArea::new().show(ui, |ui| self.youtube_options(ui, setup));
+                    ScrollArea::new().show(ui, |ui| self.youtube_options(ui));
                 });
             });
         if close {
@@ -148,7 +140,7 @@ impl Desk {
             ctx.request_repaint();
         }
     }
-    fn youtube_options(&mut self, ui: &mut Ui, setup: f32) {
+    fn youtube_options(&mut self, ui: &mut Ui) {
         let lib = self.youtube.library.clone();
         ui.spacing = 10.;
         let label = if lib.paused {
@@ -229,73 +221,11 @@ impl Desk {
                 ui,
                 "yt-connect",
                 connect,
-                if self.youtube.setup {
-                    "Choose JSON and sign in"
-                } else {
-                    "Continue with Google"
-                },
-                Some(if self.youtube.setup {
-                    Icon::Folder
-                } else {
-                    Icon::Desktop
-                }),
+                "Continue with Google",
+                Some(Icon::Desktop),
                 true,
             ) {
-                if self.youtube.setup {
-                    self.youtube.start(&self.jobs, Task::ChooseClient);
-                } else if google::configured_client().is_some() {
-                    self.youtube.start(&self.jobs, Task::Connect);
-                } else {
-                    self.youtube.setup = true;
-                    ui.ctx.request_repaint();
-                }
-            }
-            let toggle = row(ui, 38.);
-            if pill(
-                ui,
-                "yt-setup",
-                toggle,
-                if self.youtube.setup {
-                    "Hide setup"
-                } else {
-                    "Google client setup"
-                },
-                None,
-                false,
-            ) {
-                self.youtube.setup = !self.youtube.setup;
-                ui.ctx.request_repaint();
-            }
-            if setup > 0. {
-                let opacity = ui.opacity;
-                let enabled = ui.enabled;
-                ui.enabled &= self.youtube.setup && setup > 0.4;
-                ui.opacity *= setup;
-                para(ui, "One-time setup: enable YouTube Data API v3, then download a Desktop app client JSON from Google Cloud.");
-                let links = row(ui, 40.);
-                let width = (links.width() - 10.) * 0.5;
-                for (n, (title, url)) in [
-                    (
-                        "Enable YouTube API",
-                        "https://console.cloud.google.com/apis/library/youtube.googleapis.com",
-                    ),
-                    (
-                        "Create desktop client",
-                        "https://console.cloud.google.com/auth/clients",
-                    ),
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    let a = sub(links, n as f32 * (width + 10.), 0., width, 40.);
-                    if pill(ui, ("setup", n), a, title, None, false) {
-                        ui.ctx
-                            .host_commands
-                            .push(rust_glass::context::HostCommand::OpenUrl(url.into()));
-                    }
-                }
-                ui.opacity = opacity;
-                ui.enabled = enabled;
+                self.youtube.start(&self.jobs, Task::Connect);
             }
             setting_hint(ui, &self.youtube.message);
             return;

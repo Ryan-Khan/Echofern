@@ -6,7 +6,7 @@ Echofern is a native Rust music player with a Spotify library, search, queue, pl
 
 ![Echofern playing surface in Studio 95](https://raw.githubusercontent.com/Ryan-Khan/Echofern/main/docs/echofern/studio-home.png)
 
-[Classic player](docs/echofern/classic-home.png) · [Catalog search](docs/echofern/catalog.png) · [Google sign-in setup](docs/echofern/youtube-setup.png)
+[Classic player](docs/echofern/classic-home.png) · [Catalog search](docs/echofern/catalog.png)
 
 ## Start listening
 
@@ -17,7 +17,7 @@ Both prebuilt downloads require x86-64 Linux with glibc 2.43 or newer, such as U
 On Ubuntu or Debian, open a terminal in the download directory and run
 
 ```sh
-sudo apt install ./echofern_0.11.1_amd64.deb
+sudo apt install ./echofern_0.11.2_amd64.deb
 echofern
 ```
 
@@ -66,21 +66,11 @@ Pick a color at the top left of sign-in or change your theme in Settings. Pine B
 
 ![Song sync dialog](https://raw.githubusercontent.com/Ryan-Khan/Echofern/main/docs/echofern/youtube-connect.png)
 
-Select **YT Sync → Continue with Google**. Echofern opens the system browser if a desktop client is configured. Choose your account and approve read-only access. **Reconnect** reuses your client and requests fresh consent. Client files can be preconfigured at `~/.config/echofern/google-client.json` on Linux or via `ECHOFERN_GOOGLE_CLIENT`.
+Select **YT Sync → Continue with Google**. Choose the account that owns your playlists in your browser and approve read-only access. Keep Echofern open. The browser returns authorization through a temporary loopback port on your device. **Reconnect** lets you switch accounts.
 
-For a first connection without a client, the button opens **Google client setup**. Echofern ships without shared Google credentials.
+Google sign-in requires a publisher-configured build. Until Echofern has an approved Google client, new sign-ins are unavailable in unconfigured builds. Listeners never need to register their own apps. See the [publisher guide](docs/google.md).
 
-1. In [Google Cloud](https://console.cloud.google.com/apis/library/youtube.googleapis.com), choose or create a project and enable **YouTube Data API v3**.
-2. Configure Google Auth Platform branding and audience for the project. For an external project in Testing, add your Google account under **Audience → Test users**. Configure the YouTube read-only scope under Data Access if required.
-3. In [Clients](https://console.cloud.google.com/auth/clients), create an OAuth client of type **Desktop app**. Download its JSON file and keep it private.
-4. In Echofern, go to **YT Sync → Google client setup → Choose JSON and sign in**, choose that JSON file and complete Google sign-in in your default browser. Select the channel that owns your playlists. The callback uses a temporary port on 127.0.0.1. Keep Echofern open.
-5. Press **Sync** next to a playlist, then **Done**. Open the playlist by name in your regular library. Only songs with a playable Spotify match appear. The picker shows the number of unmatched entries. Press **Open** in the picker to review a saved playlist.
-
-The picker uses Zenity or KDialog. To skip the picker for an installation without either utility, start Echofern with
-
-```sh
-ECHOFERN_GOOGLE_CLIENT="/path/to/client.json" echofern
-```
+Press **Sync** beside a playlist, then **Done**. Matched tracks appear in your normal library. The picker displays the number of unmatched entries.
 
 **Auto-sync** is on by default. With Echofern open and signed in, the first check runs after about 30 seconds. Subsequent checks run every 15 minutes. Echofern refreshes the Spotify library and the current Spotify playlist or Liked Songs when no tracks are selected. For previously synced YouTube playlists it checks for changes, preserves order and duplicates, reuses matches and retries missing songs. For instance, a YouTube upload can appear after a matching track is released on Spotify. Releases outside these lists are outside the scope of sync. Closing the app stops polling.
 
@@ -91,7 +81,7 @@ In **YT Sync**, click the auto-sync row to pause or resume checks for this profi
 * Echofern requests [read-only YouTube access](https://developers.google.com/youtube/v3/docs/playlists/list) to list playlists owned by your channel and read their entries. Saved playlists owned by other people and special feeds may be absent. Quota limits or expired consent can interrupt sync.
 * Echofern sends search terms derived from video titles and channel metadata to Spotify. It matches using track, artist and version information. Matches can be incorrect or unavailable. Deleted or private entries without usable metadata are skipped. The sync feature does not download YouTube audio or create or change cloud playlists on either service.
 * Echofern uses its own Linux data directory, by default `~/.local/share/echofern` under the XDG data location. The `youtube` subdirectory contains one file per Spotify profile with the desktop client credentials, Google refresh token and local playlist data. Files have owner-only permissions and are **unencrypted**. Keep them out of shared backups.
-* **Disconnect** asks for confirmation, then deletes the current profile's local YouTube data and token. To revoke Google access, also remove the app from [Google Account connections](https://myaccount.google.com/connections). Your original client JSON remains wherever you saved it.
+* **Disconnect** asks for confirmation, then deletes the current profile's local YouTube data and token. To revoke Google access, also remove the app from [Google Account connections](https://myaccount.google.com/connections).
 
 ## Build from source
 
