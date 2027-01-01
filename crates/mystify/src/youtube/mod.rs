@@ -234,7 +234,14 @@ async fn run(jobs: &Jobs, task: Task, current: Arc<Library>) -> Result<(Arc<Libr
         let mut batch = SearchBatch::default();
         if matches!(task, Task::Automatic) {
             // Re-scan playlists so newly created mixes & music playlists are picked up automatically.
-            if let Ok(fresh) = google::list(&client, &token, None).await {
+            if let Ok(mut fresh) = google::list(&client, &token, None).await {
+                if !fresh.iter().any(|p| p.id == "LL") {
+                    fresh.push(Entry {
+                        id: "LL".into(),
+                        title: "Liked Music".into(),
+                        channel: String::new(),
+                    });
+                }
                 lib.playlists = fresh;
                 lib.synced
                     .retain(|id, _| lib.playlists.iter().any(|p| p.id == *id));
@@ -257,7 +264,17 @@ async fn run(jobs: &Jobs, task: Task, current: Arc<Library>) -> Result<(Arc<Libr
             lib.synced.insert(id, snapshot);
             summary
         } else {
-            lib.playlists = google::list(&client, &token, None).await?;
+            let mut lists = google::list(&client, &token, None).await?;
+            // YouTube Data API v3 hides the built-in Liked Videos list ("LL") from playlists?mine=true.
+            // Include it automatically so liked music songs sync into their own segregated playlist.
+            if !lists.iter().any(|p| p.id == "LL") {
+                lists.push(Entry {
+                    id: "LL".into(),
+                    title: "Liked Music".into(),
+                    channel: String::new(),
+                });
+            }
+            lib.playlists = lists;
             lib.synced
                 .retain(|id, _| lib.playlists.iter().any(|p| p.id == *id));
             auto_sync_music_playlists(jobs, &client, &token, &mut lib, &mut batch).await
@@ -299,7 +316,9 @@ async fn auto_sync_music_playlists(
                 continue;
             }
         };
-        if !matching::looks_like_music_playlist(&playlist.title, &items) {
+        // Always extract music songs from the built-in Liked Videos list ("LL"),
+        // even when it also contains non-music liked videos.
+        if playlist.id != "LL" && !matching::looks_like_music_playlist(&playlist.title, &items) {
             lib.synced.remove(&playlist.id);
             skipped_non_music += 1;
             continue;
@@ -308,6 +327,11 @@ async fn auto_sync_music_playlists(
             .into_iter()
             .filter(matching::is_music_entry)
             .collect();
+        if music_items.is_empty() {
+            lib.synced.remove(&playlist.id);
+            skipped_non_music += 1;
+            continue;
+        }
         match resolve(jobs, batch, music_items, lib.synced.get(&playlist.id)).await {
             Ok(snapshot) => {
                 total_songs += snapshot.tracks.len();
