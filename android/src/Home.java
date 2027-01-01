@@ -13,6 +13,7 @@ import android.view.inputmethod.EditorInfo;
 import android.widget.*;
 import java.io.*;
 import java.util.*;
+import java.util.concurrent.*;
 
 public final class Home extends Activity {
     // Palettes matching desktop Echofern themes (Studio 95 blue default, Pine Bay, Sunset FM)
@@ -34,6 +35,12 @@ public final class Home extends Activity {
     private static final String[] HOME_FILTERS = {"All", "Music", "Favorites", "Recent"};
 
     private final Map<String, Bitmap> art = new HashMap<>();
+    private final ExecutorService ioPool = Executors.newFixedThreadPool(3);
+    private SpotifySync spotify;
+    private YtSync ytSync;
+    private List<SpotifySync.TrackItem> catalogResults = new ArrayList<>();
+    private boolean catalogSearching = false;
+    private String catalogMessage = "";
     private Player player;
     private Intent pendingFiles;
     private int theme = 0;
@@ -117,17 +124,48 @@ public final class Home extends Activity {
         bodyFont = Typeface.createFromAsset(getAssets(), "SpotifyMixUI-Regular.ttf");
         bodyMedium = Typeface.createFromAsset(getAssets(), "SpotifyMixUI-Bold.ttf");
         bodySemiBold = Typeface.createFromAsset(getAssets(), "SpotifyMixUI-Bold.ttf");
+        spotify = new SpotifySync(this);
+        ytSync = new YtSync(this);
         SharedPreferences p = getPreferences(0);
         theme = p.getInt("theme", 0) % THEMES.length;
         seaGlass = p.getBoolean("sea_glass", false);
         buildShell();
         bindService(new Intent(this, Player.class), link, BIND_AUTO_CREATE);
+        handleOAuthIntent(getIntent());
+    }
+
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleOAuthIntent(intent);
+    }
+
+    private void handleOAuthIntent(Intent intent) {
+        if (intent == null || intent.getData() == null) return;
+        Uri data = intent.getData();
+        if (!"echofern".equals(data.getScheme())) return;
+        Toast.makeText(this, "Connecting Spotify\u2026", Toast.LENGTH_SHORT).show();
+        ioPool.execute(() -> {
+            try {
+                if (spotify.handleCallback(data)) {
+                    spotify.syncLibrary();
+                    handler.post(() -> {
+                        Toast.makeText(this, "Spotify synced: " + spotify.likedTracks.size() + " liked tracks", Toast.LENGTH_LONG).show();
+                        renderActiveTab();
+                    });
+                }
+            } catch (Exception e) {
+                String msg = e.getMessage() == null ? "Spotify sign-in failed" : e.getMessage();
+                handler.post(() -> Toast.makeText(this, msg, Toast.LENGTH_LONG).show());
+            }
+        });
     }
 
     protected void onResume() { super.onResume(); handler.post(tick); }
     protected void onPause() { handler.removeCallbacks(tick); super.onPause(); }
     protected void onDestroy() {
         if (player != null) player.notifyUI = null;
+        ioPool.shutdownNow();
         try { unbindService(link); } catch (IllegalArgumentException ignored) {}
         super.onDestroy();
     }
@@ -751,8 +789,8 @@ public final class Home extends Activity {
             (player == null ? 0 : player.hearts.size()) + " saved",
             (player == null ? 0 : player.tracks.size()) + " tracks",
             (player == null ? 0 : player.recentUris.size()) + " played",
-            "Quick open",
-            "Open web \u2197",
+            ytSync.totalMatched() + " matched",
+            spotify.isConnected() ? spotify.likedTracks.size() + " liked" : "Connect \u2197",
             "Open web \u2197"
         };
         String[] qaIcons  = {"Heart", "Folder", "Clock", "Wave", "Star", "Music"};
@@ -760,8 +798,8 @@ public final class Home extends Activity {
             () -> { localHeartsOnly = true; activeTab = TAB_LOCAL; buildShell(); },
             () -> { localHeartsOnly = false; activeTab = TAB_LOCAL; buildShell(); },
             () -> { homeFilter = 3; renderActiveTab(); },
-            () -> openOnline(false, ""),
-            () -> openOnline(true, ""),
+            this::showYtSyncDialog,
+            () -> { if (spotify.isConnected()) { activeTab = TAB_SEARCH; buildShell(); } else showSpotifyDialog(); },
             () -> openOnline(false, "")
         };
 
@@ -925,6 +963,7 @@ public final class Home extends Activity {
             if (a == EditorInfo.IME_ACTION_SEARCH) {
                 searchQuery = searchInput.getText().toString();
                 if (player != null) player.recordSearch(searchQuery);
+                runSpotifyCatalogSearch(searchQuery);
                 renderActiveTab();
                 return true;
             }
@@ -993,21 +1032,137 @@ public final class Home extends Activity {
         } else {
             for (Uri uri : matches) contentContainer.addView(trackRow(uri));
         }
+
+        // Live Spotify catalog results when connected
+        LinearLayout spHead = box(false);
+        spHead.setPadding(dp(2), dp(14), dp(2), dp(6));
+        spHead.addView(label("Spotify catalog", 15f, true, Color.WHITE),
+            new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Button spAction = pillButton(spotify.isConnected() ? "Search now" : "Connect", !spotify.isConnected(), () -> {
+            if (!spotify.isConnected()) showSpotifyDialog();
+            else {
+                searchQuery = searchInput.getText().toString();
+                runSpotifyCatalogSearch(searchQuery);
+            }
+        });
+        spHead.addView(spAction);
+        contentContainer.addView(spHead);
+
+        if (catalogSearching) {
+            contentContainer.addView(label("Searching Spotify catalog\u2026", 12.5f, false, accentColor()));
+        } else if (!catalogMessage.isEmpty()) {
+            contentContainer.addView(label(catalogMessage, 12f, false, 0xbcdbf2FF));
+        }
+        for (SpotifySync.TrackItem item : catalogResults) {
+            contentContainer.addView(spotifyTrackRow(item));
+        }
+    }
+
+    private void runSpotifyCatalogSearch(String q) {
+        if (!spotify.isConnected() || q == null || q.trim().isEmpty()) return;
+        catalogSearching = true;
+        catalogMessage = "";
+        ioPool.execute(() -> {
+            try {
+                List<SpotifySync.TrackItem> found = spotify.searchCatalog(q.trim());
+                handler.post(() -> {
+                    catalogSearching = false;
+                    catalogResults = found;
+                    catalogMessage = found.isEmpty() ? "No catalog matches." : found.size() + " catalog results";
+                    if (activeTab == TAB_SEARCH) renderActiveTab();
+                });
+            } catch (Exception e) {
+                handler.post(() -> {
+                    catalogSearching = false;
+                    catalogMessage = "Spotify search failed: " + (e.getMessage() == null ? "check connection" : e.getMessage());
+                    if (activeTab == TAB_SEARCH) renderActiveTab();
+                });
+            }
+        });
+    }
+
+    private View spotifyTrackRow(SpotifySync.TrackItem item) {
+        LinearLayout row = box(false);
+        row.setBackground(ripple(cardGlass(16)));
+        row.setPadding(dp(8), dp(8), dp(10), dp(8));
+        addPressZoom(row, 1.018f);
+        row.setOnClickListener(v -> {
+            // Instant local playback if the user already has this song locally!
+            List<YtSync.Candidate> locals = localCandidates();
+            YtSync.MatchedRow m = YtSync.chooseBest(new YtSync.Entry("sp", item.title + " - " + item.artist, item.artist), locals);
+            if (m.match != null && m.match.isLocal && player != null) {
+                int idx = player.tracks.indexOf(Uri.parse(m.match.id));
+                if (idx >= 0) {
+                    player.select(idx);
+                    setNowPlayingOpen(true);
+                    return;
+                }
+            }
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(item.uri)));
+            } catch (ActivityNotFoundException e) {
+                openOnline(true, item.title + " " + item.artist);
+            }
+        });
+
+        ImageView thumb = new ImageView(this);
+        thumb.setBackground(tileGradient(Math.abs(item.title.hashCode()), 10));
+        Bitmap cached = spotify.getCachedArt(item.coverUrl);
+        if (cached != null) {
+            thumb.setImageBitmap(cached);
+            thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        } else {
+            thumb.setImageBitmap(icon("Music"));
+            thumb.setPadding(dp(8), dp(8), dp(8), dp(8));
+            if (!item.coverUrl.isEmpty()) {
+                ioPool.execute(() -> {
+                    Bitmap b = spotify.fetchArt(item.coverUrl);
+                    if (b != null) handler.post(() -> {
+                        thumb.setPadding(0, 0, 0, 0);
+                        thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                        thumb.setImageBitmap(b);
+                    });
+                });
+            }
+        }
+        row.addView(thumb, new LinearLayout.LayoutParams(dp(44), dp(44)));
+
+        LinearLayout meta = box(true);
+        meta.setPadding(dp(10), 0, dp(6), 0);
+        TextView t1 = label(item.title, 14f, false, Color.WHITE);
+        t1.setTypeface(bodySemiBold);
+        singleLine(t1);
+        TextView t2 = label(item.artist + (item.album.isEmpty() ? "" : " \u00b7 " + item.album), 11.5f, false, 0xbcdbf2FF);
+        singleLine(t2);
+        meta.addView(t1);
+        meta.addView(t2);
+        row.addView(meta, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(label("\u2197", 14f, false, accentColor()));
+
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(6);
+        row.setLayoutParams(lp);
+        return row;
     }
 
     private void renderLibrary() {
-        String[] rows = {"Favorites", "Local Tracks", "Recently Played", "Import Audio Files"};
-        String[] icons = {"Heart", "Music", "Clock", "Plus"};
+        String[] rows = {"Favorites", "Local Tracks", "Recently Played", "Spotify Sync", "YT Sync", "Import Audio Files"};
+        String[] icons = {"Heart", "Music", "Clock", "Star", "Wave", "Plus"};
         String[] counts = {
             (player == null ? 0 : player.hearts.size()) + " tracks",
             (player == null ? 0 : player.tracks.size()) + " tracks",
             (player == null ? 0 : player.recentUris.size()) + " tracks",
+            spotify.isConnected() ? spotify.likedTracks.size() + " liked" : "Connect",
+            ytSync.snapshots.size() + " snapshots",
             "MP3, FLAC, M4A, WAV"
         };
         Runnable[] actions = {
             () -> { localHeartsOnly = true; activeTab = TAB_LOCAL; buildShell(); },
             () -> { localHeartsOnly = false; activeTab = TAB_LOCAL; buildShell(); },
             () -> { homeFilter = 3; activeTab = TAB_HOME; buildShell(); },
+            this::showSpotifyDialog,
+            this::showYtSyncDialog,
             this::pickFiles
         };
 
@@ -1336,5 +1491,145 @@ public final class Home extends Activity {
         activeTab = TAB_LOCAL;
         localHeartsOnly = false;
         buildShell();
+    }
+
+    private List<YtSync.Candidate> localCandidates() {
+        List<YtSync.Candidate> pool = new ArrayList<>();
+        if (player == null) return pool;
+        for (Uri u : player.tracks) {
+            pool.add(new YtSync.Candidate(
+                u.toString(),
+                player.titles.getOrDefault(u, ""),
+                player.artists.getOrDefault(u, ""),
+                "",
+                true,
+                true
+            ));
+        }
+        return pool;
+    }
+
+    private void showSpotifyDialog() {
+        LinearLayout body = box(true);
+        body.setPadding(dp(20), dp(10), dp(20), dp(6));
+        body.addView(label(spotify.lastStatus, 13f, false, Color.WHITE));
+        EditText idInput = new EditText(this);
+        idInput.setSingleLine();
+        idInput.setHint("Spotify Client ID (PKCE, no secret)");
+        idInput.setText(spotify.getClientId());
+        idInput.setTypeface(bodyFont);
+        body.addView(idInput, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        body.addView(label("Redirect URI: " + SpotifySync.REDIRECT_URI, 11f, false, 0xbcdbf2FF));
+
+        AlertDialog.Builder b = new AlertDialog.Builder(this)
+            .setTitle("Spotify Sync")
+            .setView(body)
+            .setNegativeButton("Close", null);
+        if (spotify.isConnected()) {
+            b.setNeutralButton("Disconnect", (d, w) -> {
+                spotify.disconnect();
+                catalogResults.clear();
+                renderActiveTab();
+            });
+            b.setPositiveButton("Sync now", (d, w) -> {
+                Toast.makeText(this, "Syncing Spotify library\u2026", Toast.LENGTH_SHORT).show();
+                ioPool.execute(() -> {
+                    try {
+                        spotify.syncLibrary();
+                        handler.post(() -> {
+                            Toast.makeText(this, "Synced: " + spotify.lastStatus, Toast.LENGTH_LONG).show();
+                            renderActiveTab();
+                        });
+                    } catch (Exception e) {
+                        handler.post(() -> Toast.makeText(this, "Sync failed: " + e.getMessage(), Toast.LENGTH_LONG).show());
+                    }
+                });
+            });
+        } else {
+            b.setPositiveButton("Connect", (d, w) -> {
+                String cid = idInput.getText().toString().trim();
+                if (cid.isEmpty()) {
+                    Toast.makeText(this, "Paste your Spotify App Client ID first.", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                try {
+                    Uri auth = spotify.buildAuthUri(cid);
+                    startActivity(new Intent(Intent.ACTION_VIEW, auth));
+                } catch (Exception e) {
+                    Toast.makeText(this, "Could not start sign-in: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+                }
+            });
+        }
+        b.show();
+    }
+
+    private void showYtSyncDialog() {
+        LinearLayout body = box(true);
+        body.setPadding(dp(20), dp(10), dp(20), dp(6));
+        body.addView(label(ytSync.lastMessage, 12.5f, false, Color.WHITE));
+        body.addView(label("Smart matching strips Official Video / Lyrics / - Topic / VEVO & rejects reaction/live/remix mismatches.", 11f, false, 0xbcdbf2FF));
+
+        EditText input = new EditText(this);
+        input.setHint("YouTube playlist URL/ID, or lines:\nArtist - Song Title");
+        input.setMinLines(3);
+        input.setMaxLines(5);
+        input.setTypeface(bodyFont);
+        body.addView(input, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        EditText keyInput = new EditText(this);
+        keyInput.setSingleLine();
+        keyInput.setHint("Optional: YouTube Data API key (for URL sync)");
+        keyInput.setText(ytSync.getApiKey());
+        keyInput.setTypeface(bodyFont);
+        body.addView(keyInput, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        if (!ytSync.snapshots.isEmpty()) {
+            StringBuilder summary = new StringBuilder("\nSnapshots:\n");
+            for (YtSync.Snapshot s : ytSync.snapshots) {
+                summary.append("\u2022 ").append(s.name)
+                    .append(" — ").append(s.matchedCount()).append(" matched, ")
+                    .append(s.missingCount()).append(" missing\n");
+            }
+            body.addView(label(summary.toString().trim(), 11.5f, false, 0xd8f0ffFF));
+        }
+
+        new AlertDialog.Builder(this)
+            .setTitle("YT Sync \u00b7 Smart Matcher")
+            .setView(body)
+            .setNegativeButton("Close", null)
+            .setPositiveButton("Sync & Match", (d, w) -> {
+                String raw = input.getText().toString().trim();
+                String apiKey = keyInput.getText().toString().trim();
+                ytSync.setApiKey(apiKey);
+                if (raw.isEmpty()) return;
+                List<YtSync.Candidate> pool = new ArrayList<>();
+                pool.addAll(localCandidates());
+                pool.addAll(spotify.asCandidates());
+
+                String plId = YtSync.extractPlaylistId(raw);
+                if (plId != null && !apiKey.isEmpty()) {
+                    Toast.makeText(this, "Fetching YouTube playlist\u2026", Toast.LENGTH_SHORT).show();
+                    ioPool.execute(() -> {
+                        try {
+                            List<YtSync.Entry> entries = YtSync.fetchPlaylistItems(plId, apiKey);
+                            YtSync.Snapshot snap = ytSync.syncEntries(plId, "YT " + plId.substring(0, Math.min(8, plId.length())), entries, pool);
+                            handler.post(() -> {
+                                Toast.makeText(this, snap.matchedCount() + " matched, " + snap.missingCount() + " missing", Toast.LENGTH_LONG).show();
+                                renderActiveTab();
+                            });
+                        } catch (Exception e) {
+                            handler.post(() -> Toast.makeText(this, "YT Sync failed: " + e.getMessage(), Toast.LENGTH_LONG).show());
+                        }
+                    });
+                } else {
+                    List<YtSync.Entry> entries = YtSync.parseLines(raw);
+                    YtSync.Snapshot snap = ytSync.syncEntries("manual-" + System.currentTimeMillis(), "Imported list", entries, pool);
+                    Toast.makeText(this, snap.matchedCount() + " matched, " + snap.missingCount() + " missing", Toast.LENGTH_LONG).show();
+                    renderActiveTab();
+                }
+            }).show();
     }
 }
