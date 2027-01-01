@@ -163,8 +163,11 @@ fn fetch_latest() -> Result<Option<UpdateRelease>, String> {
 }
 
 fn fetch_after(current: &str) -> Result<Option<UpdateRelease>, String> {
-    if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        return Err("This release channel is for x86-64 Linux only.".into());
+    if !cfg!(any(
+        all(any(target_os = "linux", target_os = "windows"), target_arch = "x86_64"),
+        target_os = "macos"
+    )) {
+        return Err("No Echofern releases for this platform yet.".into());
     }
     crate::block_on(async {
         let client = http_client(18)?;
@@ -194,10 +197,11 @@ fn fetch_after(current: &str) -> Result<Option<UpdateRelease>, String> {
         }
         let prefix = format!("https://github.com/Ryan-Khan/Echofern/releases/download/{}/", release.tag_name);
         if asset.browser_download_url != format!("{prefix}{wanted}") { return Err("Unexpected release URL".into()); }
+        let manifest = if cfg!(target_os = "linux") { "SHA256SUMS" } else { "SHA256SUMS-desktop" };
         let sums_asset = release
             .assets
             .iter()
-            .find(|a| a.name == "SHA256SUMS" && a.size <= 65536 && a.browser_download_url == format!("{prefix}SHA256SUMS"))
+            .find(|a| a.name == manifest && a.size <= 65536 && a.browser_download_url == format!("{prefix}{manifest}"))
             .ok_or("Missing Echofern checksums")?;
         let sums = client
             .get(&sums_asset.browser_download_url)

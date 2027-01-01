@@ -1,0 +1,62 @@
+name: Native desktop builds
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/desktop.yml', 'crates/**', 'vendor/**', 'packaging/macos/**', 'Cargo.*']
+permissions:
+  contents: read
+env:
+  CARGO_PROFILE_RELEASE_LTO: "false"
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  MACOSX_DEPLOYMENT_TARGET: "12.0"
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+        task: [package, screenshots]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.task }}
+      - name: Windows portable
+        if: runner.os == 'Windows' && matrix.task == 'package'
+        shell: pwsh
+        run: |
+          cargo build --release --locked -p mystify --bin echofern
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $version = (Get-Content Cargo.toml | Select-String '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          New-Item -Type Directory dist
+          Copy-Item target/release/echofern.exe "dist/Echofern-$version-Portable.exe"
+          if ((Get-Item "dist/Echofern-$version-Portable.exe").VersionInfo.ProductName -ne "Echofern") { throw "Wrong Windows resource" }
+      - name: Universal macOS app
+        if: runner.os == 'macOS' && matrix.task == 'package'
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          cargo build --release --locked -p mystify --bin echofern --target aarch64-apple-darwin --target x86_64-apple-darwin
+          bash packaging/macos/package.sh
+      - name: Render fixture library on the native graphics backend
+        if: matrix.task == 'screenshots'
+        env:
+          MYSTIFY_FIXTURE: ${{ runner.temp }}/fixture
+          LAB_OUT: ${{ github.workspace }}/dist
+          MYSTIFY_SETUP_SHOTS: ${{ github.workspace }}/dist
+        shell: pwsh
+        run: |
+          New-Item -Type Directory -Force $env:MYSTIFY_FIXTURE, $env:LAB_OUT
+          cargo test --locked -p mystify --features lab --bin echofern -- lab::walk::youtube_library_walk smoke::login_screens --ignored --test-threads=1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ runner.os }}-${{ matrix.task }}
+          path: dist/
+          if-no-files-found: error

@@ -81,21 +81,21 @@ fn main() {
     }
     let manifest = std::env::var("CARGO_MANIFEST_DIR").expect("manifest dir");
     let icon = std::path::Path::new(&manifest)
-        .join("../../assets/mystify.ico")
+        .join("../../assets/echofern.ico")
         .canonicalize()
-        .expect("assets/mystify.ico");
+        .expect("assets/echofern.ico");
     println!("cargo:rerun-if-changed={}", icon.display());
 
     let mut res = winresource::WindowsResource::new();
     res.set_language(0x0409);
     res.set_icon(icon.to_str().expect("icon path"));
-    res.set("ProductName", "Mystify");
-    res.set("FileDescription", "Mystify");
-    res.set("OriginalFilename", "Mystify.exe");
-    res.set("InternalName", "Mystify");
-    res.set("CompanyName", "Mystify");
+    res.set("ProductName", "Echofern");
+    res.set("FileDescription", "Echofern");
+    res.set("OriginalFilename", "Echofern.exe");
+    res.set("InternalName", "Echofern");
+    res.set("CompanyName", "Echofern");
     res.set("LegalCopyright", "Copyright (c) 2026 Mystify");
-    res.set("Comments", "Mystify - independent Spotify client");
+    res.set("Comments", "Echofern - independent Spotify client");
     res.set_manifest(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0" xmlns:asmv3="urn:schemas-microsoft-com:asm.v3">
