@@ -54,6 +54,11 @@ impl Desk {
     pub(crate) fn youtube_dialog(&mut self, ctx: &mut Context) {
         let opening = self.youtube.picker;
         if !opening && self.youtube.motion <= 0. {
+            // While syncing in the background, show a sleek non-blocking corner pill
+            // with a mini Nokia ladder so the user can listen & browse freely!
+            if self.youtube.busy && self.youtube.auth_url.is_none() {
+                self.youtube_sync_pill(ctx);
+            }
             return;
         }
         let reduced = ctx.theme.reduce_motion;
@@ -154,6 +159,72 @@ impl Desk {
             ctx.request_repaint();
         }
     }
+    fn youtube_sync_pill(&mut self, ctx: &mut Context) {
+        let screen = ctx.screen;
+        let pw = 252.;
+        let ph = 42.;
+        let pill_rect = Rect::from_min_size(
+            vec2(screen.right() - pw - 18., screen.bottom() - ph - 98.),
+            vec2(pw, ph),
+        );
+        let bars = 8usize;
+        let frac = self
+            .youtube
+            .progress
+            .map(|(d, t)| (d as f32 / t.max(1) as f32).clamp(0., 1.))
+            .unwrap_or(0.);
+        let lit = (frac * bars as f32).ceil() as usize;
+        let gap = 3.;
+        let bw = 5.;
+        let label = match (self.youtube.progress, self.youtube.eta_label()) {
+            (Some((d, t)), Some(eta)) => {
+                let pct = ((d as f32 / t.max(1) as f32) * 100.).round() as u32;
+                format!("Syncing {pct}% · {eta}")
+            }
+            (Some((d, t)), None) => {
+                let pct = ((d as f32 / t.max(1) as f32) * 100.).round() as u32;
+                format!("Syncing {pct}%")
+            }
+            _ => "Syncing YouTube…".into(),
+        };
+        let mut clicked = false;
+        Panel::new("yt-sync-pill", pill_rect)
+            .order(Order::Popup)
+            .padding(0.)
+            .corner(14.)
+            .show(ctx, |ui| {
+                let (r, _) = hit(ui, "yt-sync-pill-hit", pill_rect, &label);
+                clicked = r.clicked();
+                let mut p = ui.painter();
+                p.fill(pill_rect, 14., spotify::panel_color().fade(0.95));
+                p.stroke(pill_rect.shrink(0.5), 14., 1., accent_color().fade(0.5));
+                let baseline = pill_rect.center().y + 10.;
+                for i in 0..bars {
+                    let bh = (5. + 15. * (i as f32 / (bars - 1) as f32)).round();
+                    let bx = pill_rect.left() + 12. + i as f32 * (bw + gap);
+                    let br = Rect::from_min_size(vec2(bx, baseline - bh), vec2(bw, bh));
+                    p.fill(br, 1., if i < lit { accent_color() } else { Color::white(0.14) });
+                }
+                drop(p);
+                let tx = pill_rect.left() + 12. + bars as f32 * (bw + gap) + 8.;
+                text(
+                    ui,
+                    Rect::from_min_size(
+                        vec2(tx, pill_rect.top()),
+                        vec2((pill_rect.right() - tx - 10.).max(40.), ph),
+                    ),
+                    &label,
+                    12.5,
+                    Weight::Semibold,
+                    text_color(),
+                );
+            });
+        if clicked {
+            self.youtube.picker = true;
+        }
+        ctx.request_repaint();
+    }
+
     fn sync_meter(&self, ui: &mut Ui) {
         if !self.youtube.busy {
             return;
@@ -341,7 +412,11 @@ impl Desk {
                 }
             } else {
                 match buttons(ui, &["Sync now", "Reconnect", "Disconnect"], Some(0)) {
-                    Some(0) => self.youtube.start(&self.jobs, Task::Refresh),
+                    Some(0) => {
+                        self.youtube.start(&self.jobs, Task::Refresh);
+                        // Auto-minimize so the user can keep browsing & listening freely!
+                        self.youtube.picker = false;
+                    }
                     Some(1) => self.youtube.start(&self.jobs, Task::Connect),
                     Some(2) => self.youtube.confirm = true,
                     _ => (),
