@@ -135,10 +135,15 @@ impl State {
             }
             Update::Meter(done, total) => {
                 self.auth_url = None;
-                if self.started_at.is_none() {
-                    self.started_at = Some(std::time::Instant::now());
+                if total == 0 {
+                    self.progress = None;
+                    self.started_at = None;
+                } else {
+                    if self.started_at.is_none() {
+                        self.started_at = Some(std::time::Instant::now());
+                    }
+                    self.progress = Some((done, total));
                 }
-                self.progress = Some((done, total.max(1)));
             }
             Update::AuthUrl(u) => self.auth_url = Some(u),
             Update::Done(result) => {
@@ -340,6 +345,7 @@ async fn auto_sync_music_playlists(
             skipped_non_music += 1;
             continue;
         }
+        jobs.send(Event::YouTube(Update::Meter(0, 0)));
         jobs.send(Event::YouTube(Update::Progress(format!(
             "Scanning YouTube list {} of {total}: {}…",
             idx + 1,

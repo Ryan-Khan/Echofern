@@ -162,27 +162,28 @@ impl Desk {
             return;
         };
         let frac = (done as f32 / total.max(1) as f32).clamp(0., 1.);
-        let meter = row(ui, 38.);
-        surface(ui, meter, 12., 0.);
-        let bars = 16usize;
+        let meter = row(ui, 44.);
+        surface(ui, meter, 10., 0.);
+        let bars = 12usize;
         let lit = (frac * bars as f32).ceil() as usize;
-        let bar_area_w = (meter.width() - 148.).max(120.);
-        let gap = 4.;
-        let bw = ((bar_area_w - gap * (bars - 1) as f32) / bars as f32).max(4.);
+        let bar_area_w = (meter.width() - 156.).max(120.);
+        let gap = 6.;
+        let bw = ((bar_area_w - gap * (bars - 1) as f32) / bars as f32).max(6.);
         let mut paint = ui.painter();
+        let baseline = meter.center().y + 14.;
         for i in 0..bars {
-            // Classic Nokia volume ramp: stepped rising pixel-glass segments!
-            let h_frac = 0.34 + 0.66 * (i as f32 / (bars - 1) as f32);
-            let bh = (22. * h_frac).round();
-            let bx = meter.left() + 12. + i as f32 * (bw + gap);
-            let by = meter.center().y + 11. - bh;
+            // Classic Nokia 3310 volume ladder: sharp rectangular rising blocks in app accent.
+            let bh = (5. + 23. * (i as f32 / (bars - 1) as f32)).round();
+            let bx = meter.left() + 14. + i as f32 * (bw + gap);
+            let by = baseline - bh;
             let r = Rect::from_min_size(vec2(bx, by), vec2(bw, bh));
-            let color = if i < lit {
-                accent_color().lerp(WHITE, 0.22 * (i as f32 / bars as f32))
+            if i < lit {
+                paint.fill(r, 1., accent_color());
+                paint.stroke(r.shrink(0.5), 1., 1., Color::white(0.28));
             } else {
-                Color::white(0.14)
-            };
-            paint.fill(r, 3., color);
+                paint.fill(r, 1., Color::white(0.08));
+                paint.stroke(r.shrink(0.5), 1., 1., accent_color().fade(0.22));
+            }
         }
         drop(paint);
         let pct = (frac * 100.).round() as u32;
@@ -193,11 +194,11 @@ impl Desk {
             .unwrap_or_else(|| format!("{pct}%"));
         right(
             ui,
-            sub(meter, meter.width() - 132., 0., 120., 38.),
+            sub(meter, meter.width() - 134., 0., 120., 44.),
             &eta,
-            12.5,
-            Weight::Semibold,
-            text_color(),
+            13.,
+            Weight::Bold,
+            accent_color(),
         );
     }
 
