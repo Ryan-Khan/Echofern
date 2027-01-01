@@ -6,9 +6,9 @@ use rust_glass::winit::{
     window::WindowLevel,
 };
 
-const MINI_W: f64 = 320.;
-const MINI_H: f64 = 320.;
-const MINI_MIN_W: f64 = 320.;
+const MINI_W: f64 = 216.;
+const MINI_H: f64 = 240.;
+const MINI_MIN_W: f64 = 196.;
 const MINI_MIN_H: f64 = 104.;
 const LYRICS_HEADER_H: f32 = 148.;
 const LYRICS_H: f64 = 388.;
@@ -19,7 +19,7 @@ const LYRICS_BAR_MIN_W: f64 = 320.;
 const LYRICS_BAR_MIN_H: f64 = 60.;
 const NORMAL_MIN_W: f64 = 760.;
 const NORMAL_MIN_H: f64 = 540.;
-const MINI_CORNER: f32 = 20.;
+const MINI_CORNER: f32 = 40.;
 const MINI_INSET: f32 = 4.;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -372,7 +372,7 @@ struct Layout {
 }
 fn layout(a: Rect) -> Layout {
     let w=a.width();let h=a.height();
-    let shape=if w>=320.&&h>=220.&&w/h<=1.45 {MiniShape::Cover}
+    let shape=if w>=190.&&h>=190.&&w/h<=1.35 {MiniShape::Cover}
         else if h<124. {MiniShape::Bar}else{MiniShape::Rectangle};
     let seek_y=h-29.;
     let label_w=if w>=420.{44.}else{38.};
@@ -383,18 +383,36 @@ fn layout(a: Rect) -> Layout {
         match shape {
             MiniShape::Cover => {
                 let y=h-66.;
-                (
-                    a,
-                    sub(a,16.,h-123.,w-32.,25.),
-                    sub(a,16.,h-97.,w-32.,20.),
-                    sub(a,w*0.5-50.,y,28.,34.),
-                    sub(a,w*0.5-18.,y-1.,36.,36.),
-                    sub(a,w*0.5+22.,y,28.,34.),
-                    sub(a,12.,y+4.,22.,26.),
-                    sub(a,38.,y+4.,22.,26.),
-                    sub(a,w-108.,y,24.,34.),
-                    sub(a,w-82.,y+1.,72.,32.),
-                )
+                let watch = w < 290.;
+                if watch {
+                    // Clean Apple Watch squircle layout: full-bleed art, title/artist,
+                    // centered Prev / Play / Next, thin bottom seek bar — zero crowding.
+                    (
+                        a,
+                        sub(a,18.,h-116.,w-36.,24.),
+                        sub(a,18.,h-92.,w-36.,19.),
+                        sub(a,w*0.5-56.,y,30.,36.),
+                        sub(a,w*0.5-19.,y-2.,38.,38.),
+                        sub(a,w*0.5+26.,y,30.,36.),
+                        Rect::from_min_size(vec2(w+20.,y),Vec2::ZERO),
+                        Rect::from_min_size(vec2(w+20.,y),Vec2::ZERO),
+                        Rect::from_min_size(vec2(w+20.,y),Vec2::ZERO),
+                        Rect::from_min_size(vec2(w+20.,y),Vec2::ZERO),
+                    )
+                } else {
+                    (
+                        a,
+                        sub(a,16.,h-123.,w-32.,25.),
+                        sub(a,16.,h-97.,w-32.,20.),
+                        sub(a,w*0.5-50.,y,28.,34.),
+                        sub(a,w*0.5-18.,y-1.,36.,36.),
+                        sub(a,w*0.5+22.,y,28.,34.),
+                        sub(a,12.,y+4.,22.,26.),
+                        sub(a,38.,y+4.,22.,26.),
+                        sub(a,w-108.,y,24.,34.),
+                        sub(a,w-82.,y+1.,72.,32.),
+                    )
+                }
             }
             MiniShape::Rectangle|MiniShape::Bar => {
                 // The little horizontal version devotes only the left edge to
