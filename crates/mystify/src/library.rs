@@ -813,23 +813,6 @@ impl Desk {
                 }
                 rx -= 34.;
             }
-            if rx >= 74. {
-                let tip = if self.extra.auto_hide_sidebar {
-                    tr("Pin sidebar")
-                } else {
-                    tr("Auto-hide sidebar")
-                };
-                if icon(
-                    ui,
-                    "auto-hide-sidebar",
-                    sub(a, rx, 13., 34., 34.),
-                    Icon::Pin,
-                    tip,
-                    self.extra.auto_hide_sidebar,
-                ) {
-                    self.toggle_auto_hide_sidebar();
-                }
-            }
         }
         self.me(ui, sub(a, a.width() - 46., 15., 30., 30.));
         let places = self.places();
@@ -1120,22 +1103,6 @@ impl Desk {
                     .clicked()
             {
                 self.fold_library(false);
-                close = true;
-            }
-            let pin_label = if self.extra.auto_hide_sidebar {
-                tr("Pin sidebar")
-            } else {
-                tr("Auto-hide sidebar")
-            };
-            if ui
-                .add(
-                    MenuItem::new(pin_label)
-                        .icon(Icon::Pin)
-                        .checked(self.extra.auto_hide_sidebar),
-                )
-                .clicked()
-            {
-                self.toggle_auto_hide_sidebar();
                 close = true;
             }
         });

@@ -551,21 +551,6 @@ impl Desk {
         if r.clicked() {
             self.fold_library(true)
         }
-        let pin_tip = if self.extra.auto_hide_sidebar {
-            tr("Pin sidebar")
-        } else {
-            tr("Auto-hide sidebar")
-        };
-        if icon(
-            ui,
-            "auto-hide-sidebar",
-            sub(b, w - size - 36., 4., 32., 32.),
-            Icon::Pin,
-            pin_tip,
-            self.extra.auto_hide_sidebar,
-        ) {
-            self.toggle_auto_hide_sidebar();
-        }
         let c = sub(b, w - size, 4., size, 32.);
         let pressed = if words { pill(ui, "create", c, create, Some(Icon::Plus), false) } else { icon(ui, "create", c, Icon::Plus, tr("Create playlist or folder"), false) };
         if pressed {
@@ -609,24 +594,9 @@ impl Desk {
         if icon(ui, "unfold", b, Icon::Library, tr("Open library"), false) {
             self.fold_library(false)
         }
-        let pin_tip = if self.extra.auto_hide_sidebar {
-            tr("Pin sidebar")
-        } else {
-            tr("Auto-hide sidebar")
-        };
-        if icon(
-            ui,
-            "auto-hide-sidebar",
-            sub(a, a.width() * 0.5 - 17., 56., 34., 34.),
-            Icon::Pin,
-            pin_tip,
-            self.extra.auto_hide_sidebar,
-        ) {
-            self.toggle_auto_hide_sidebar();
-        }
         let shift = self.spotify_rail_download(ui, a);
-        let shift = shift + self.offline_rail_badge(ui, a, 94. + shift);
-        self.items(ui, Rect { min: vec2(a.left(), a.top() + 96. + shift), max: a.max }, true)
+        let shift = shift + self.offline_rail_badge(ui, a, 58. + shift);
+        self.items(ui, Rect { min: vec2(a.left(), a.top() + 60. + shift), max: a.max }, true)
     }
     fn lyrics_page(&mut self, ctx: &mut Context, a: Rect, song: &Track, shown: f32) {
         let color = self.v.dynamic_cover_color.unwrap_or_else(|| self.cover_color(Some((&song.art, song.color))));
