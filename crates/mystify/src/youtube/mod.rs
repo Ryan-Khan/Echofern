@@ -457,22 +457,30 @@ async fn resolve(
     let pending_total = pending_keys.len();
     if pending_total > 0 {
         let done_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        // Run 12 Spotify searches concurrently for blazing-fast large playlist syncs!
+        // Run 6 Spotify searches concurrently with automatic retry on transient 429/network errors
+        // so large lists stay super fast without dropping tracks to rate limits.
         let fetched: Vec<((String, String), Option<Track>)> = stream::iter(pending_keys)
             .map(|(item, query)| {
                 let pf = &pf;
                 let jobs = jobs.clone();
                 let done_count = done_count.clone();
                 async move {
-                    let found = tokio::time::timeout(Duration::from_secs(15), load_search(pf, &query))
-                        .await
-                        .ok()
-                        .and_then(|r| r.ok())
-                        .map(|s| s.tracks)
-                        .unwrap_or_default();
-                    let hit = matching::choose(&item, found);
+                    let mut tracks = Vec::new();
+                    for attempt in 0..2 {
+                        match tokio::time::timeout(Duration::from_secs(15), load_search(pf, &query)).await {
+                            Ok(Ok(s)) => {
+                                tracks = s.tracks;
+                                break;
+                            }
+                            _ if attempt == 0 => {
+                                tokio::time::sleep(Duration::from_millis(300)).await;
+                            }
+                            _ => break,
+                        }
+                    }
+                    let hit = matching::choose(&item, tracks);
                     let n = done_count.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-                    if n == 1 || n == pending_total || n % 10 == 0 {
+                    if n == 1 || n == pending_total || n % 5 == 0 {
                         jobs.send(Event::YouTube(Update::Meter(n, pending_total)));
                         jobs.send(Event::YouTube(Update::Progress(format!(
                             "Fast-matching {n} of {pending_total} songs ({total} total)…"
@@ -481,7 +489,7 @@ async fn resolve(
                     ((item.title, item.channel), hit)
                 }
             })
-            .buffer_unordered(12)
+            .buffer_unordered(6)
             .collect()
             .await;
 
