@@ -56,6 +56,8 @@ pub(crate) struct State {
     next_refresh: Option<std::time::Instant>,
     message: String,
     auth_url: Option<String>,
+    progress: Option<(usize, usize)>,
+    started_at: Option<std::time::Instant>,
 }
 
 fn location(user: &str) -> PathBuf {
@@ -97,6 +99,7 @@ fn save(path: &Path, lib: &Library) -> Result<()> {
 
 pub(crate) enum Update {
     Progress(String),
+    Meter(usize, usize),
     AuthUrl(String),
     Done(Result<(Arc<Library>, String)>),
 }
@@ -130,10 +133,19 @@ impl State {
                 self.auth_url = None;
                 self.message = s;
             }
+            Update::Meter(done, total) => {
+                self.auth_url = None;
+                if self.started_at.is_none() {
+                    self.started_at = Some(std::time::Instant::now());
+                }
+                self.progress = Some((done, total.max(1)));
+            }
             Update::AuthUrl(u) => self.auth_url = Some(u),
             Update::Done(result) => {
                 self.busy = false;
                 self.auth_url = None;
+                self.progress = None;
+                self.started_at = None;
                 match result {
                     Ok((library, msg)) => {
                         self.library = library;
@@ -145,6 +157,23 @@ impl State {
         }
     }
 
+    pub(crate) fn eta_label(&self) -> Option<String> {
+        let (done, total) = self.progress?;
+        if done == 0 || total == 0 || done >= total {
+            return None;
+        }
+        let elapsed = self.started_at?.elapsed().as_secs_f32();
+        if elapsed < 0.4 {
+            return Some("Estimating…".into());
+        }
+        let remaining = ((elapsed / done as f32) * (total - done) as f32).round() as u64;
+        if remaining >= 60 {
+            Some(format!("~{}m {:02}s left", remaining / 60, remaining % 60))
+        } else {
+            Some(format!("~{}s left", remaining.max(1)))
+        }
+    }
+
     pub(crate) fn cancel_sign_in(&mut self) {
         if let Some(job) = self.job.take() {
             job.abort();
@@ -152,6 +181,8 @@ impl State {
         self.busy = false;
         self.confirm = false;
         self.auth_url = None;
+        self.progress = None;
+        self.started_at = None;
         self.message.clear();
     }
 
@@ -169,6 +200,8 @@ impl State {
         self.busy = true;
         self.confirm = false;
         self.auth_url = None;
+        self.progress = None;
+        self.started_at = None;
         self.message = match task {
             Task::Connect => "Choose your Google account in the browser…",
             Task::Refresh => "Refreshing playlists…",
@@ -440,6 +473,7 @@ async fn resolve(
                     let hit = matching::choose(&item, found);
                     let n = done_count.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
                     if n == 1 || n == pending_total || n % 10 == 0 {
+                        jobs.send(Event::YouTube(Update::Meter(n, pending_total)));
                         jobs.send(Event::YouTube(Update::Progress(format!(
                             "Fast-matching {n} of {pending_total} songs ({total} total)…"
                         ))));

@@ -154,6 +154,53 @@ impl Desk {
             ctx.request_repaint();
         }
     }
+    fn sync_meter(&self, ui: &mut Ui) {
+        if !self.youtube.busy {
+            return;
+        }
+        let Some((done, total)) = self.youtube.progress else {
+            return;
+        };
+        let frac = (done as f32 / total.max(1) as f32).clamp(0., 1.);
+        let meter = row(ui, 38.);
+        surface(ui, meter, 12., 0.);
+        let bars = 16usize;
+        let lit = (frac * bars as f32).ceil() as usize;
+        let bar_area_w = (meter.width() - 148.).max(120.);
+        let gap = 4.;
+        let bw = ((bar_area_w - gap * (bars - 1) as f32) / bars as f32).max(4.);
+        let mut paint = ui.painter();
+        for i in 0..bars {
+            // Classic Nokia volume ramp: stepped rising pixel-glass segments!
+            let h_frac = 0.34 + 0.66 * (i as f32 / (bars - 1) as f32);
+            let bh = (22. * h_frac).round();
+            let bx = meter.left() + 12. + i as f32 * (bw + gap);
+            let by = meter.center().y + 11. - bh;
+            let r = Rect::from_min_size(vec2(bx, by), vec2(bw, bh));
+            let color = if i < lit {
+                accent_color().lerp(WHITE, 0.22 * (i as f32 / bars as f32))
+            } else {
+                Color::white(0.14)
+            };
+            paint.fill(r, 3., color);
+        }
+        drop(paint);
+        let pct = (frac * 100.).round() as u32;
+        let eta = self
+            .youtube
+            .eta_label()
+            .map(|e| format!("{pct}% · {e}"))
+            .unwrap_or_else(|| format!("{pct}%"));
+        right(
+            ui,
+            sub(meter, meter.width() - 132., 0., 120., 38.),
+            &eta,
+            12.5,
+            Weight::Semibold,
+            text_color(),
+        );
+    }
+
     fn youtube_options(&mut self, ui: &mut Ui) {
         let lib = self.youtube.library.clone();
         ui.spacing = 10.;
@@ -228,6 +275,7 @@ impl Desk {
             para(ui, "Pick your playlists. Only matched Spotify songs appear in your library. Your originals stay unchanged.");
             if self.youtube.busy {
                 setting_hint(ui, &self.youtube.message);
+        self.sync_meter(ui);
                 let actions = row(ui, 40.);
                 let half = (actions.width() - 8.) / 2.;
                 if let Some(url) = self.youtube.auth_url.clone() {
@@ -276,6 +324,7 @@ impl Desk {
                 self.youtube.start(&self.jobs, Task::Connect);
             }
             setting_hint(ui, &self.youtube.message);
+        self.sync_meter(ui);
             return;
         }
         if !self.youtube.busy {
@@ -299,6 +348,7 @@ impl Desk {
             }
         }
         setting_hint(ui, &self.youtube.message);
+        self.sync_meter(ui);
         setting_hint(
             ui,
             "Sync now scans your YouTube library + Liked Music and imports only music playlists & songs.",
@@ -418,6 +468,7 @@ impl Desk {
             }
             if self.youtube.busy {
                 setting_hint(ui, &self.youtube.message);
+        self.sync_meter(ui);
             }
             if !s.tracks.is_empty() {
                 self.rows(
