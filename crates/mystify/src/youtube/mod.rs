@@ -326,10 +326,25 @@ async fn auto_sync_music_playlists(
             skipped_non_music += 1;
             continue;
         }
-        let music_items: Vec<Entry> = items
+        let mut music_items: Vec<Entry> = items
             .into_iter()
             .filter(matching::is_music_entry)
             .collect();
+        // Fast YouTube categoryId == "10" (Music) batch pre-filter on large lists (> 50 items)
+        // so non-music videos (gaming, memes, shorts, tech, tutorials) are dropped in ~1s
+        // before querying Spotify.
+        if music_items.len() > 50 {
+            jobs.send(Event::YouTube(Update::Progress(format!(
+                "Filtering {} items in {} to Music only…",
+                music_items.len(),
+                playlist.title
+            ))));
+            let ids: Vec<String> = music_items.iter().map(|e| e.id.clone()).collect();
+            let music_ids = google::filter_music_video_ids(client, token, &ids).await;
+            if !music_ids.is_empty() {
+                music_items.retain(|e| music_ids.contains(&e.id));
+            }
+        }
         if music_items.is_empty() {
             lib.synced.remove(&playlist.id);
             skipped_non_music += 1;

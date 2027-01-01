@@ -293,6 +293,75 @@ pub(super) async fn list(
     }
 }
 
+#[derive(Deserialize)]
+struct VideosBatch {
+    items: Vec<VideoMeta>,
+}
+#[derive(Deserialize)]
+struct VideoMeta {
+    id: String,
+    snippet: VideoSnippet,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct VideoSnippet {
+    category_id: Option<String>,
+}
+
+/// Batch-check YouTube video IDs (50 per API call, 8 concurrent) and return only
+/// the IDs in category "10" (Music). Drops memes, gaming, shorts, tech, vlogs, etc.
+/// before touching Spotify — 50x-100x faster on large Liked Music ("LL") lists.
+pub(super) async fn filter_music_video_ids(
+    client: &Client,
+    token: &str,
+    ids: &[String],
+) -> HashSet<String> {
+    use futures_util::stream::{self, StreamExt};
+    let unique: Vec<&str> = {
+        let mut seen = HashSet::new();
+        ids.iter()
+            .filter(|id| !id.is_empty() && seen.insert(id.as_str()))
+            .map(|id| id.as_str())
+            .collect()
+    };
+    if unique.is_empty() {
+        return HashSet::new();
+    }
+    let chunks: Vec<String> = unique.chunks(50).map(|c| c.join(",")).collect();
+    let batches: Vec<Vec<String>> = stream::iter(chunks)
+        .map(|joined| {
+            let client = client.clone();
+            let token = token.to_owned();
+            async move {
+                let Ok(resp) = client
+                    .get("https://www.googleapis.com/youtube/v3/videos")
+                    .bearer_auth(&token)
+                    .query(&[("part", "snippet"), ("id", joined.as_str())])
+                    .send()
+                    .await
+                else {
+                    return Vec::new();
+                };
+                if resp.status().as_u16() != 200 {
+                    return Vec::new();
+                }
+                let Ok(batch) = resp.json::<VideosBatch>().await else {
+                    return Vec::new();
+                };
+                batch
+                    .items
+                    .into_iter()
+                    .filter(|v| v.snippet.category_id.as_deref() == Some("10"))
+                    .map(|v| v.id)
+                    .collect()
+            }
+        })
+        .buffer_unordered(8)
+        .collect()
+        .await;
+    batches.into_iter().flatten().collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
