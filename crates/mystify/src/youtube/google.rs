@@ -1,6 +1,6 @@
 //! Google Desktop OAuth with PKCE. No service endpoint comes from a client file.
 use super::*;
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine};
 use reqwest::{Client, Url};
 use ring::{
     digest,
@@ -56,30 +56,53 @@ fn callback(line: &str, state: &str) -> Option<Result<String>> {
     )
 }
 
-fn authorize() -> Result<(Credentials, String, String, String)> {
-    let file = std::env::var("ECHOFERN_GOOGLE_CLIENT").ok();
-    #[cfg(target_os = "linux")]
-    let file = file.or_else(|| {
-        native::run_dialog(
-            &[
-                "--file-selection",
-                "--title=Choose Google Desktop OAuth JSON",
-                "--file-filter=JSON | *.json",
-            ],
-            &["--getopenfilename", ".", "*.json"],
-        )
-    });
-    let file = file
-        .ok_or("No client selected. Choose a Google desktop JSON file with Zenity or KDialog.")?;
-    let mut creds = serde_json::from_slice::<Installed>(
-        &std::fs::read(file).map_err(|_| "Cannot read the Google client file.")?,
-    )
-    .map_err(|_| "Choose the JSON for an OAuth Desktop app, not a web client.")?
-    .installed;
+/// Only explicit Echofern configuration is eligible for unattended selection.
+pub(super) fn configured_client() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os("ECHOFERN_GOOGLE_CLIENT").filter(|v| !v.is_empty()) {
+        return Some(path.into());
+    }
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+    let file = base.join("echofern/google-client.json");
+    file.is_file().then_some(file)
+}
+
+fn desktop_client(mut creds: Credentials) -> Result<Credentials> {
     if !creds.client_id.ends_with(".apps.googleusercontent.com") {
         return Err("Invalid Google desktop client ID.");
     }
+    // Consent must always obtain a new token for the selected account.
     creds.refresh_token.clear();
+    Ok(creds)
+}
+
+fn choose_client() -> Result<Credentials> {
+    let file = native::pick_google_client().map(PathBuf::from);
+    load_client(file.ok_or("No file selected. Choose a Desktop client JSON file to continue.")?)
+}
+
+fn load_client(path: PathBuf) -> Result<Credentials> {
+    let data = std::fs::read(path).map_err(|_| "Cannot read the Google client file.")?;
+    let client = serde_json::from_slice::<Installed>(&data)
+        .map_err(|_| "Choose the JSON for a Google OAuth Desktop app.")?;
+    desktop_client(client.installed)
+}
+
+fn authorize(
+    saved: Option<Credentials>,
+    choose: bool,
+) -> Result<(Credentials, String, String, String)> {
+    let creds = if choose {
+        choose_client()?
+    } else if let Some(saved) = saved {
+        desktop_client(saved)?
+    } else if let Some(file) = configured_client() {
+        load_client(file)?
+    } else {
+        return Err("Set up your Google Desktop client first.");
+    };
     let listener =
         TcpListener::bind(("127.0.0.1", 0)).map_err(|_| "Could not open a local sign-in port.")?;
     listener
@@ -102,14 +125,12 @@ fn authorize() -> Result<(Credentials, String, String, String)> {
         ("redirect_uri", &redirect),
         ("state", &state),
         ("access_type", "offline"),
-        ("prompt", "consent"),
+        ("prompt", "select_account consent"),
         ("code_challenge", &challenge),
         ("code_challenge_method", "S256"),
     ]);
-    std::process::Command::new("xdg-open")
-        .arg(url.as_str())
-        .spawn()
-        .map_err(|_| "Install xdg-utils to open the browser.")?;
+    rust_glass::app::try_open_url(url.as_str())
+        .map_err(|_| "Could not open your browser. Check the default browser and try again.")?;
     let start = Instant::now();
     while start.elapsed() < Duration::from_secs(180) {
         let Ok((mut stream, _)) = listener.accept() else {
@@ -137,8 +158,11 @@ fn authorize() -> Result<(Credentials, String, String, String)> {
 pub(super) async fn login(
     client: &Client,
     stored: Option<Credentials>,
+    interactive: bool,
+    choose: bool,
 ) -> Result<(Credentials, String)> {
-    let (mut creds, mut form) = if let Some(creds) = stored {
+    let (mut creds, mut form) = if !interactive {
+        let creds = stored.ok_or("Connect YouTube first.")?;
         let token = creds.refresh_token.clone();
         (
             creds,
@@ -148,9 +172,10 @@ pub(super) async fn login(
             ],
         )
     } else {
-        let (creds, code, verifier, redirect) = tokio::task::spawn_blocking(authorize)
-            .await
-            .map_err(|_| "Sign-in stopped.")??;
+        let (creds, code, verifier, redirect) =
+            tokio::task::spawn_blocking(move || authorize(stored, choose))
+                .await
+                .map_err(|_| "Sign-in stopped.")??;
         (
             creds,
             vec![
@@ -270,17 +295,30 @@ pub(super) async fn list(
 mod tests {
     use super::*;
     #[test]
+    fn reconnect_uses_client_without_old_account_token() {
+        let mut creds = Credentials {
+            client_id: "test.apps.googleusercontent.com".into(),
+            client_secret: "test".into(),
+            refresh_token: "previous".into(),
+        };
+        assert!(desktop_client(creds.clone())
+            .unwrap()
+            .refresh_token
+            .is_empty());
+        creds.client_id = "wrong.invalid".into();
+        assert!(desktop_client(creds).is_err());
+    }
+
+    #[test]
     fn callback_checks_state_and_decodes_code() {
         assert_eq!(
             callback("GET /?code=a%2Bb&state=x HTTP/1.1", "x"),
             Some(Ok("a+b".into()))
         );
         assert!(callback("GET /?code=a&state=y HTTP/1.1", "x").is_none());
-        assert!(
-            callback("GET /?state=x&error=access_denied HTTP/1.1", "x")
-                .unwrap()
-                .is_err()
-        );
+        assert!(callback("GET /?state=x&error=access_denied HTTP/1.1", "x")
+            .unwrap()
+            .is_err());
     }
     #[test]
     fn playlist_items_decode() {

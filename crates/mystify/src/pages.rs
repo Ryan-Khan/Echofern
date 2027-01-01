@@ -251,7 +251,7 @@ impl Desk {
                     state(
                         ui,
                         Icon::Search,
-                        tr("Search Echofern"),
+                        tr("Search Spotify"),
                         tr("Type in the search bar above to find songs, artists, albums, or playlists"),
                         None,
                     );
@@ -1801,6 +1801,20 @@ impl Desk {
         let filter = self.v.search_filter.min(SEARCH_FILTERS.len() - 1);
         let filter = if hide_podcasts && matches!(filter, 6..=8) { 0 } else { filter };
         let route = self.route.clone();
+        if filter <= 1 {
+            if let Some(first) = s.tracks.iter().position(|track| track.is_playable() && !self.track_blocked(track)) {
+                let bar = row(ui, 46.);
+                let w = bar.width().min(164.);
+                if pill(ui, "play-search", sub(bar, 0., 0., w, 40.), tr("Play results"), Some(Icon::Play), true) {
+                    self.play_index(tr("Search"), "", &s.tracks, first, ui.ctx.time);
+                }
+                if bar.width() > 340. {
+                    text(ui, sub(bar, w + 14., 0., bar.width() - w - 14., 40.),
+                         tr("Spotify catalog"), 14., Weight::Medium, muted_color());
+                }
+                ui.space(8.);
+            }
+        }
         match filter {
             0 => {
                 let kinds: Vec<(&'static str, &Vec<Card>)> = [

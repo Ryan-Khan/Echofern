@@ -311,16 +311,22 @@ fn download_to_part(
     if let Some(parent) = part.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("updates folder: {e}"))?;
     }
-    let client = http_client(1800)?;
-    let mut response = crate::block_on(async {
-        client
+    // The response stream and its timers must live on the same runtime.
+    crate::block_on(download_stream(release, part, progress))
+}
+
+async fn download_stream(
+    release: &UpdateRelease,
+    part: &Path,
+    progress: &DownloadProgress,
+) -> Result<(), String> {
+    let mut response = http_client(1800)?
             .get(&release.url)
             .send()
             .await
             .map_err(|e| format!("download: {e}"))?
             .error_for_status()
-            .map_err(|e| format!("download: {e}"))
-    })?;
+            .map_err(|e| format!("download: {e}"))?;
     let mut file = fs::OpenOptions::new()
         .create_new(true)
         .write(true)
@@ -330,14 +336,14 @@ fn download_to_part(
     let mut total = 0u64;
     loop {
         while progress.paused.load(Ordering::Relaxed) && !progress.cancel.load(Ordering::Relaxed) {
-            std::thread::sleep(Duration::from_millis(50));
+            tokio::time::sleep(Duration::from_millis(50)).await;
         }
         if progress.cancel.load(Ordering::Relaxed) {
             drop(file);
             let _ = fs::remove_file(part);
             return Err(tr("Canceled").into());
         }
-        let chunk = match crate::block_on(response.chunk()) {
+        let chunk = match response.chunk().await {
             Ok(Some(chunk)) => chunk,
             Ok(None) => break,
             Err(e) => {

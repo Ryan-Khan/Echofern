@@ -515,6 +515,7 @@ impl Desk {
             (Icon::Volume, tr("Mute  ·  M"))
         };
         let mute = ui.add_enabled(!locked, |ui| {
+            control_tile(ui, "mute", sub(a, 0., 0., 34., 34.), v == 0.);
             icon(ui, "mute", sub(a, 0., 0., 34., 34.), speaker, label, false)
         });
         if mute {
@@ -883,6 +884,7 @@ impl Desk {
     /// Shuffle, previous, play, next, repeat around `mid`. `k` scales the buttons.
     pub fn transport(&mut self, ui: &mut Ui, mid: Vec2, k: f32) {
         let a = self.audio.clone();
+        control_tray(ui, Rect::from_center_size(mid, vec2(252. * k + 8., 44. * k + 6.)));
         if play_in(ui, "play", Rect::from_center_size(mid, Vec2::splat(44. * k)), a.is_playing(), a.audio_loading || self.v.pending_play.is_some(), true) {
             self.toggle()
         }
@@ -909,6 +911,7 @@ impl Desk {
             };
             let b = Rect::from_center_size(mid + vec2(dx * k, 0.), Vec2::splat(38. * k));
             if !shown { continue; }
+            control_tile(ui, dx as i32, b, on);
             let clicked = match i {
                 Icon::Forward => self.next_button(ui, dx as i32, b, drawn),
                 Icon::Shuffle => self.shuffle_button(ui, dx as i32, b),
@@ -1039,7 +1042,10 @@ impl Desk {
         let shown = self.visible_bar_tools(w, false).len();
         let buttons_w = (shown + 1) as f32 * 34. + 10.;
         let x = w - (buttons_w + 6.) - volume;
+        let start = x - pitch_reserve - 4.;
+        control_tray(ui, sub(a, start, y - 4., w - start - 6., 42.));
         if show_pitch {
+            control_tile(ui, "pitch", sub(a, x - 38., y, 34., 34.), false);
             self.pitch_bar_button(ui, sub(a, x - 38., y, 34., 34.));
         }
         self.volume(ui, sub(a, x, y, volume, 34.));
@@ -1189,6 +1195,7 @@ impl Desk {
             let enabled = self.tool_enabled(tool);
             let opacity = ui.opacity;
             if !enabled { ui.opacity *= 0.45; }
+            control_tile(ui, key, b, self.tool_active(tool));
             let clicked = if enabled && tool == BarTool::Shuffle {
                 self.shuffle_button(ui, key, b)
             } else {
@@ -1344,6 +1351,7 @@ impl Desk {
     pub fn more_button(&mut self, ui: &mut Ui, a: Rect) {
         self.v.more = a;
         let on = ui.ctx.popup_open(Self::more_id());
+        control_tile(ui, "more", a, on);
         if icon(ui, "more", a, Icon::Ellipsis, tr("More controls"), on) {
             ui.ctx.toggle_popup(Self::more_id())
         }

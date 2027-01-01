@@ -1,7 +1,7 @@
-# Echofern 0.11.0
+# Echofern 0.11.1
 
-## What's new
-
-- Switch between Studio 95, Pine Bay and Sunset FM. Pairing, setup and the player share your selected colors.
-- Sync songs from your YouTube playlists into a local Spotify-matched library. Automatic checks run every 15 minutes while Echofern is open.
-- Per-user Linux installs in ~/.local/bin pick up verified stable releases in the background. Reopen Echofern to run an update.
+- Search the Spotify catalog with Ctrl+K. Play results starts with the first playable match.
+- Glass trays and highlighted controls keep header and playback buttons visible over the pixel wallpaper.
+- YT Sync opens Google in the default browser for configured clients. First-time setup is tucked into the dialog. Reconnect reuses the desktop client.
+- Smoother navigation and reversible YT Sync transitions respect reduced motion.
+- The Linux updater now keeps a single network runtime throughout a download.

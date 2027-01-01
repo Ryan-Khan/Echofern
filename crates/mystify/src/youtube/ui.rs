@@ -26,20 +26,62 @@ fn buttons(ui: &mut Ui, labels: &[&str], primary: Option<usize>) -> Option<usize
     })
 }
 
+// A reversible ease-in/out keeps the dialog anchored, even on a quick Escape.
+fn approach(value: &mut f32, show: bool, dt: f32, reduced: bool) -> f32 {
+    *value = if reduced {
+        if show {
+            1.
+        } else {
+            0.
+        }
+    } else {
+        (*value + if show { dt / 0.24 } else { -dt / 0.18 }).clamp(0., 1.)
+    };
+    *value * *value * (3. - 2. * *value)
+}
+
+#[test]
+fn reversible_motion_respects_reduced_motion() {
+    let mut x = 0.;
+    let mid = approach(&mut x, true, 0.12, false);
+    assert!((mid - 0.5).abs() < 0.001);
+    assert!(approach(&mut x, false, 0.04, false) < mid);
+    assert_eq!(approach(&mut x, true, 0., true), 1.);
+    assert_eq!(approach(&mut x, false, 0., true), 0.);
+}
+
 impl Desk {
     pub(crate) fn youtube_dialog(&mut self, ctx: &mut Context) {
-        if !self.youtube.picker {
+        let opening = self.youtube.picker;
+        if !opening && self.youtube.motion <= 0. {
             return;
+        }
+        let reduced = ctx.theme.reduce_motion;
+        let dt = ctx.dt.clamp(0., 0.05);
+        let t = approach(&mut self.youtube.motion, opening, dt, reduced);
+        let setup = approach(
+            &mut self.youtube.setup_motion,
+            self.youtube.setup,
+            dt,
+            reduced,
+        );
+        if t == 0. && !opening {
+            self.youtube.setup = false;
+            self.youtube.setup_motion = 0.;
+            return;
+        }
+        if t < 1. || !opening || (setup > 0. && setup < 1.) {
+            ctx.request_repaint();
         }
         let screen = ctx.screen;
         let height =
-            if self.youtube.library.credentials.is_none() && self.youtube.message.is_empty() {
-                444.
-            } else {
+            if self.youtube.library.credentials.is_some() || !self.youtube.message.is_empty() {
                 520.
+            } else {
+                390. + 124. * setup
             };
         let area = Rect::from_center_size(
-            screen.center(),
+            screen.center() + vec2(0., 12. * (1. - t)),
             vec2(
                 (screen.width() - 36.).min(580.),
                 (screen.height() - 48.).min(height),
@@ -48,22 +90,30 @@ impl Desk {
         let layer = ctx.layer(Id::new("sync-scrim"), Order::Modal);
         ctx.interact(Id::new("sync-block"), screen, screen, layer, Sense::Click);
         let mut p = ctx.painter(layer, screen);
-        p.blur(screen, 0., 5.);
-        p.fill(screen, 0., css::active().ink.unwrap_or(Color::BLACK).fade(0.52));
+        if t > 0.01 {
+            p.blur(screen, 0., 5. * t);
+        }
+        p.fill(
+            screen,
+            0.,
+            css::active().ink.unwrap_or(Color::BLACK).fade(0.48 * t),
+        );
         ctx.clear_focus_list();
-        let mut close = ctx.pressed_outside(area) || ctx.input.take_key(Key::Escape);
+        let mut close = opening && (ctx.pressed_outside(area) || ctx.input.take_key(Key::Escape));
         Panel::new("sync-picker", area)
+            .presence(t)
             .order(Order::Popup)
             .padding(0.)
             .corner(24.)
             .show(ctx, |ui| {
+                ui.enabled = opening && t > 0.40;
                 if css::active().panel == Some(POCKET_PANEL) {
                     let mut p = ui.painter();
                     p.gradient(
                         area,
                         24.,
-                        Color::hex(0x1a456d).fade(0.96),
-                        Color::hex(0x0b223f).fade(0.97),
+                        spotify::panel_color().lerp(accent_color(), 0.14).fade(0.96),
+                        spotify::panel_color().fade(0.97),
                         vec2(0.35, 1.),
                     );
                     p.stroke(area.shrink(0.5), 24., 1., Color::white(0.42));
@@ -89,7 +139,7 @@ impl Desk {
                 );
                 let body = sub(area, 22., 64., area.width() - 44., area.height() - 80.);
                 ui.in_rect("song-picker", body, |ui| {
-                    ScrollArea::new().show(ui, |ui| self.youtube_options(ui));
+                    ScrollArea::new().show(ui, |ui| self.youtube_options(ui, setup));
                 });
             });
         if close {
@@ -98,7 +148,7 @@ impl Desk {
             ctx.request_repaint();
         }
     }
-    fn youtube_options(&mut self, ui: &mut Ui) {
+    fn youtube_options(&mut self, ui: &mut Ui, setup: f32) {
         let lib = self.youtube.library.clone();
         ui.spacing = 10.;
         let label = if lib.paused {
@@ -169,48 +219,83 @@ impl Desk {
                 Weight::Medium,
                 muted_color(),
             );
-            para(
-                ui,
-                "Choose a playlist to add matched Spotify songs to your library. Echofern skips other videos and leaves both accounts unchanged.",
-            );
-            para(
-                ui,
-                "Enable the YouTube API in Google Cloud, then download a Desktop app OAuth client JSON file. Select it when you connect.",
-            );
-            let links = row(ui, 40.);
-            let width = (links.width() - 10.) * 0.5;
-            for (n, (title, url)) in [
-                (
-                    "Enable YouTube API",
-                    "https://console.cloud.google.com/apis/library/youtube.googleapis.com",
-                ),
-                (
-                    "Create desktop client",
-                    "https://console.cloud.google.com/auth/clients",
-                ),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                let a = sub(links, n as f32 * (width + 10.), 0., width, 40.);
-                if pill(ui, ("setup", n), a, title, None, false) {
-                    ui.ctx
-                        .host_commands
-                        .push(rust_glass::context::HostCommand::OpenUrl(url.into()));
-                }
+            para(ui, "Pick your playlists. Only matched Spotify songs appear in your library. Your originals stay unchanged.");
+            if self.youtube.busy {
+                setting_hint(ui, &self.youtube.message);
+                return;
             }
             let connect = row(ui, 46.);
-            if !self.youtube.busy
-                && pill(
-                    ui,
-                    "yt-connect",
-                    connect,
-                    "Connect YouTube",
-                    Some(Icon::Desktop),
-                    true,
-                )
-            {
-                self.youtube.start(&self.jobs, Task::Connect)
+            if pill(
+                ui,
+                "yt-connect",
+                connect,
+                if self.youtube.setup {
+                    "Choose JSON and sign in"
+                } else {
+                    "Continue with Google"
+                },
+                Some(if self.youtube.setup {
+                    Icon::Folder
+                } else {
+                    Icon::Desktop
+                }),
+                true,
+            ) {
+                if self.youtube.setup {
+                    self.youtube.start(&self.jobs, Task::ChooseClient);
+                } else if google::configured_client().is_some() {
+                    self.youtube.start(&self.jobs, Task::Connect);
+                } else {
+                    self.youtube.setup = true;
+                    ui.ctx.request_repaint();
+                }
+            }
+            let toggle = row(ui, 38.);
+            if pill(
+                ui,
+                "yt-setup",
+                toggle,
+                if self.youtube.setup {
+                    "Hide setup"
+                } else {
+                    "Google client setup"
+                },
+                None,
+                false,
+            ) {
+                self.youtube.setup = !self.youtube.setup;
+                ui.ctx.request_repaint();
+            }
+            if setup > 0. {
+                let opacity = ui.opacity;
+                let enabled = ui.enabled;
+                ui.enabled &= self.youtube.setup && setup > 0.4;
+                ui.opacity *= setup;
+                para(ui, "One-time setup: enable YouTube Data API v3, then download a Desktop app client JSON from Google Cloud.");
+                let links = row(ui, 40.);
+                let width = (links.width() - 10.) * 0.5;
+                for (n, (title, url)) in [
+                    (
+                        "Enable YouTube API",
+                        "https://console.cloud.google.com/apis/library/youtube.googleapis.com",
+                    ),
+                    (
+                        "Create desktop client",
+                        "https://console.cloud.google.com/auth/clients",
+                    ),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let a = sub(links, n as f32 * (width + 10.), 0., width, 40.);
+                    if pill(ui, ("setup", n), a, title, None, false) {
+                        ui.ctx
+                            .host_commands
+                            .push(rust_glass::context::HostCommand::OpenUrl(url.into()));
+                    }
+                }
+                ui.opacity = opacity;
+                ui.enabled = enabled;
             }
             setting_hint(ui, &self.youtube.message);
             return;

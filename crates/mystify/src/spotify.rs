@@ -441,8 +441,15 @@ impl Desk {
             }
             let w = a.width();
             self.history_buttons(ui, sub(a, 12., 16., 72., 32.));
-            let field = (w * 0.36).clamp(220., 474.);
-            let x = ((w - field - 56.) * 0.5).max(96.);
+            let features = &self.extra.features;
+            let count = if self.extra.compact_header_menu { 0 } else {
+                [features.disable_history, features.disable_local_files, features.disable_whats_new,
+                 features.disable_extensions, features.disable_friends].into_iter().filter(|off| !off).count()
+            };
+            let tray_width = 48. + 40. * count as f32;
+            let reserve = tray_width + if features.disable_dj { 12. } else { 54. };
+            let field = (w * 0.36).clamp(220., 474.).min((w - reserve - 152.).max(108.));
+            let x = ((w - field - 56.) * 0.5).min(w - reserve - field - 56.).max(96.);
             let selected = self.youtube.picker;
             let open_youtube = if x >= 220. {
                 pill(ui, "youtube", sub(a, 98., 14., 112., 36.), "YT Sync", Some(Icon::Desktop), selected)
@@ -464,15 +471,18 @@ impl Desk {
             }
             ui.in_rect("find", sub(a, x + 56., 8., field, 48.), |ui| {
                 let usual = std::mem::replace(&mut ui.ctx.theme.control_height, 48.);
-                self.search_box(ui, field, tr("What do you want to play?"));
+                self.search_box(ui, field, tr("Search Spotify for songs, artists or albums"));
                 ui.ctx.theme.control_height = usual
             });
             let right_of_search = x + 56. + field;
+            control_tray(ui, sub(a, w - tray_width - 4., 9., tray_width, 46.));
             let mut x = w - 44.;
+            ui.painter().stroke(sub(a, x, 16., 32., 32.).expand(2.), Corner::Capsule, 1.5, accent_color().fade(0.75));
             self.me(ui, sub(a, x, 16., 32., 32.));
             if !self.extra.compact_header_menu {
                 if !self.extra.features.disable_friends {
                     x -= 40.;
+                    control_tile(ui, "friends", sub(a, x, 14., 36., 36.), self.v.pane == Pane::Friends);
                     if icon(
                         ui,
                         "friends-toggle",
@@ -494,6 +504,7 @@ impl Desk {
                         continue;
                     }
                     x -= 40.;
+                    control_tile(ui, label, sub(a, x, 14., 36., 36.), on);
                     if icon(ui, label, sub(a, x, 14., 36., 36.), i, tr(label), on) {
                         self.visit(route)
                     }
@@ -628,6 +639,7 @@ impl Desk {
         })
     }
     fn spotify_bar(&mut self, ui: &mut Ui, a: Rect) {
+        control_tray(ui, a.shrink2(vec2(3., 2.)));
         self.player_wheel(ui, a);
         let speaking = self.audio.now_playing.as_ref().is_some_and(|t| t.narration.is_some());
         if speaking {

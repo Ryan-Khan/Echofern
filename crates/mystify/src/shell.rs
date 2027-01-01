@@ -701,7 +701,7 @@ impl Desk {
             Panel::new("finder", field).padding(4.).corner(Corner::Capsule).show(ctx, |ui| {
                 let opacity = ui.opacity;
                 ui.opacity = opacity * lang_alpha;
-                self.search_box(ui, field.width() - 8., tr("Search Echofern"));
+                self.search_box(ui, field.width() - 8., tr("Search Spotify for songs, artists or albums"));
                 ui.opacity = opacity;
             });
             if !side_open {
@@ -1093,7 +1093,7 @@ impl Desk {
                     _ => 0.,
                 };
                 let x = ((ctx.time - self.v.transition_at).max(0.) as f32
-                    / if morph { MORPH_DURATION as f32 } else { 0.24 })
+                    / if morph { MORPH_DURATION as f32 } else { 0.30 })
                 .clamp(0., 1.);
                 let ease_out = |v: f32| {
                     let v = v.clamp(0., 1.);
@@ -1106,7 +1106,7 @@ impl Desk {
                 let (out, inn) = if morph {
                     (smooth(x / 0.72), ease_out(x))
                 } else {
-                    (ease_out(x / 0.26), ease_out((x - 0.20) / 0.80))
+                    (smooth(x / 0.80), smooth((x - 0.05) / 0.95))
                 };
                 if x < 1. {
                     ctx.request_repaint();
@@ -1122,7 +1122,7 @@ impl Desk {
         };
         let (mut new_dx, mut new_dy, old_dx, old_dy, slide_a, old_a) = match slide {
             Some((sign, out, inn, true)) => (
-                sign * 16. * (1. - inn),
+                sign * 10. * (1. - inn),
                 0.,
                 -sign * 8. * out,
                 0.,
@@ -1131,7 +1131,7 @@ impl Desk {
             ),
             Some((sign, out, inn, false)) => (
                 0.,
-                sign * 12. * (1. - inn),
+                sign * 8. * (1. - inn),
                 0.,
                 -sign * 8. * out,
                 inn,

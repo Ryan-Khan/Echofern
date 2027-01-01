@@ -51,6 +51,9 @@ pub(crate) struct State {
     busy: bool,
     job: Option<tokio::task::AbortHandle>,
     confirm: bool,
+    setup: bool,
+    motion: f32,
+    setup_motion: f32,
     pub(crate) picker: bool,
     next_refresh: Option<std::time::Instant>,
     message: String,
@@ -99,6 +102,7 @@ pub(crate) enum Update {
 }
 enum Task {
     Connect,
+    ChooseClient,
     Refresh,
     Sync(String),
     Automatic,
@@ -129,6 +133,9 @@ impl State {
                 match result {
                     Ok((library, msg)) => {
                         self.library = library;
+                        if self.library.credentials.is_some() {
+                            self.setup = false;
+                        }
                         self.message = msg;
                     }
                     Err(e) => self.message = e.into(),
@@ -151,7 +158,10 @@ impl State {
         self.busy = true;
         self.confirm = false;
         self.message = match task {
-            Task::Connect => "Choose your Google client file, then finish sign-in in your browser.",
+            Task::Connect => "Choose your Google account in the browser…",
+            Task::ChooseClient => {
+                "Choose your client file, then sign in with Google in the browser…"
+            }
             Task::Refresh => "Refreshing playlists…",
             Task::Sync(_) => "Reading YouTube playlist…",
             _ => "Updating local library…",
@@ -208,15 +218,14 @@ async fn run(jobs: &Jobs, task: Task, current: Arc<Library>) -> Result<(Arc<Libr
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|_| NETWORK)?;
-        let previous = if matches!(task, Task::Connect) {
-            None
-        } else {
-            lib.credentials.take()
-        };
-        if previous.is_none() && !matches!(task, Task::Connect) {
-            return Err("Connect YouTube first.");
-        }
-        let (creds, token) = google::login(&client, previous).await?;
+        let interactive = matches!(task, Task::Connect | Task::ChooseClient);
+        let (creds, token) = google::login(
+            &client,
+            lib.credentials.take(),
+            interactive,
+            matches!(task, Task::ChooseClient),
+        )
+        .await?;
         lib.credentials = Some(creds);
         let mut batch = SearchBatch::default();
         if matches!(task, Task::Automatic) {

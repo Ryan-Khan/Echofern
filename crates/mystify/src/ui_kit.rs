@@ -722,6 +722,29 @@ pub fn download_ring(p: &mut Painter<'_>, center: Vec2, radius: f32, width: f32,
         p.arc(center, radius, width, start, sweep, color.lerp(Color::WHITE, 0.12), color);
     }
 }
+/// Painted beneath the buttons. Individual controls keep their hit rectangles.
+pub fn control_tray(ui: &mut Ui, a: Rect) {
+    let panel = css::active().panel.unwrap_or(Color::hex(0x122d45));
+    let tint = panel.lerp(accent_color(), 0.12);
+    let mut p = ui.painter();
+    p.fill(a.translate(vec2(0., 2.)), 16., Color::black(0.16));
+    p.gradient(a, 16., tint.fade(0.90), panel.fade(0.84), vec2(0.1, 1.));
+    p.stroke(a.shrink(0.5), 16., 1., text_color().fade(0.25));
+}
+
+pub fn control_tile(ui: &mut Ui, key: impl Hash, a: Rect, selected: bool) {
+    let hovered = ui.enabled && ui.ctx.input.pointer.is_some_and(|p| a.contains(p) && ui.clip.contains(p));
+    let id = ui.make_id(("tile-face", key));
+    let h = ui.ctx.animate_bool(id, hovered, Tuning::SMOOTH);
+    let t = ui.ctx.animate_bool(id.with("active"), selected, Tuning::SMOOTH);
+    let color = text_color().lerp(accent_color(), t);
+    let b = a.shrink(1.5);
+    let mut p = ui.painter();
+    p.gradient(b, 10., color.fade(0.19 + h * 0.18 + t * 0.23),
+               color.fade(0.055 + h * 0.10 + t * 0.20), vec2(0., 1.));
+    p.stroke(b.shrink(0.5), 10., 1., color.fade(0.22 + h * 0.28 + t * 0.39));
+}
+
 pub fn icon(ui: &mut Ui, key: impl Hash, a: Rect, i: Icon, label: &str, on: bool) -> bool {
     icon_hover(ui, key, a, i, label, on, |ui, r| tooltip(ui.ctx, r.id, r.rect, label))
 }

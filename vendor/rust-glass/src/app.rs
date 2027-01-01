@@ -2113,8 +2113,15 @@ fn open_url_windows(u: &str) -> std::io::Result<()> {
 }
 
 fn open_url(u: &str) {
+    if let Err(e) = try_open_url(u) {
+        log::warn!("Could not open browser: {e}");
+    }
+}
+
+/// Launch the platform browser without logging private callback parameters.
+pub fn try_open_url(u: &str) -> std::io::Result<()> {
     if !(u.starts_with("https://") || u.starts_with("http://")) {
-        return;
+        return Err(std::io::ErrorKind::InvalidInput.into());
     }
     #[cfg(target_os = "windows")]
     let r = open_url_windows(u);
@@ -2128,7 +2135,5 @@ fn open_url(u: &str) {
         .arg(u)
         .spawn()
         .map(|_| ());
-    if let Err(e) = r {
-        log::warn!("could not open {u}: {e}");
-    }
+    r
 }

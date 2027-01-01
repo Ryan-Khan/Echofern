@@ -6,14 +6,18 @@ Echofern is a native Rust music player with a Spotify library, search, queue, pl
 
 ![Echofern playing surface in Studio 95](https://raw.githubusercontent.com/Ryan-Khan/Echofern/main/docs/echofern/studio-home.png)
 
+[Classic player](docs/echofern/classic-home.png) · [Catalog search](docs/echofern/catalog.png) · [Google sign-in setup](docs/echofern/youtube-setup.png)
+
 ## Start listening
+
+Use **Ctrl+K** or the top search bar to search Spotify across songs, artists and albums. **Play results** starts at the first playable song and queues the search results. Choose **Tracks** for a longer list. The library magnifier filters only saved items. Catalog availability and playback depend on Spotify account access and region.
 
 Both prebuilt downloads require x86-64 Linux with glibc 2.43 or newer, such as Ubuntu 26.04. Check with `getconf GNU_LIBC_VERSION`. For older systems, build from source using the steps below.
 
 On Ubuntu or Debian, open a terminal in the download directory and run
 
 ```sh
-sudo apt install ./echofern_0.11.0_amd64.deb
+sudo apt install ./echofern_0.11.1_amd64.deb
 echofern
 ```
 
@@ -62,12 +66,14 @@ Pick a color at the top left of sign-in or change your theme in Settings. Pine B
 
 ![Song sync dialog](https://raw.githubusercontent.com/Ryan-Khan/Echofern/main/docs/echofern/youtube-connect.png)
 
-The build includes no shared Google credentials. You need to create a desktop client once.
+Select **YT Sync → Continue with Google**. Echofern opens the system browser if a desktop client is configured. Choose your account and approve read-only access. **Reconnect** reuses your client and requests fresh consent. Client files can be preconfigured at `~/.config/echofern/google-client.json` on Linux or via `ECHOFERN_GOOGLE_CLIENT`.
+
+For a first connection without a client, the button opens **Google client setup**. Echofern ships without shared Google credentials.
 
 1. In [Google Cloud](https://console.cloud.google.com/apis/library/youtube.googleapis.com), choose or create a project and enable **YouTube Data API v3**.
 2. Configure Google Auth Platform branding and audience for the project. For an external project in Testing, add your Google account under **Audience → Test users**. Configure the YouTube read-only scope under Data Access if required.
 3. In [Clients](https://console.cloud.google.com/auth/clients), create an OAuth client of type **Desktop app**. Download its JSON file and keep it private.
-4. In Echofern, go to **YT Sync → Connect YouTube**, choose that JSON file and complete Google sign-in in your default browser. Select the channel that owns your playlists. The callback uses a temporary port on 127.0.0.1. Keep Echofern open.
+4. In Echofern, go to **YT Sync → Google client setup → Choose JSON and sign in**, choose that JSON file and complete Google sign-in in your default browser. Select the channel that owns your playlists. The callback uses a temporary port on 127.0.0.1. Keep Echofern open.
 5. Press **Sync** next to a playlist, then **Done**. Open the playlist by name in your regular library. Only songs with a playable Spotify match appear. The picker shows the number of unmatched entries. Press **Open** in the picker to review a saved playlist.
 
 The picker uses Zenity or KDialog. To skip the picker for an installation without either utility, start Echofern with

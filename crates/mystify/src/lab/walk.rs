@@ -1285,37 +1285,33 @@ async fn search_answers_twice() {
     w.wait().await;
     assert!(w.desk().v.search_history_open);
     w.save("40-recent-searches");
-    // Typing filters the library at once and searches Spotify a moment later.
+    // Global searches leave the separate library filter alone.
+    let library = w.desk().found(false).unwrap().len();
     w.text("ve");
     w.frames(4);
     assert!(!w.desk().v.search_history_open, "a query replaces the recent searches");
-    assert!(w.desk().found(false).is_some_and(|f| f.len() < 10), "the library filters before the search runs");
+    assert_eq!(w.desk().found(false).unwrap().len(), library);
     assert_eq!(w.uri(), "spotify:playlist:m_rain");
     w.text("ra");
     w.wait().await;
     assert_eq!(w.desk().route, Route::Search("vera".into()));
     w.save("41-typed");
-    // Two matches in a row, without typing again.
-    for name in ["Long Way Down to Water", "Vera Lund"] {
-        let p = w.host.ctx.access_nodes().iter().find(|n| n.label == name && n.rect.left() < 320.).expect("a match in the library").rect.center();
-        w.press(p);
-        w.wait().await;
-    }
-    assert_eq!(w.uri(), "spotify:artist:vera");
-    assert_eq!(w.desk().v.query, "vera");
-    w.tap(Key::Escape);
-    w.wait().await;
-    assert_eq!(w.desk().v.query, "");
-    assert_eq!(w.uri(), "spotify:artist:vera", "Esc clears the filter and leaves the page alone");
+    assert_eq!(w.desk().found(false).unwrap().len(), library);
+    assert!(w.find("Play results").is_some());
+    w.go(Route::Item("spotify:artist:vera".into(), 0)).await;
+    assert!(w.desk().v.query.is_empty());
     // Ctrl+K keeps the page until something is typed, and Esc on the results returns to it.
     w.key(Key::Char('k'), true, false);
     w.wait().await;
     assert_eq!(w.uri(), "spotify:artist:vera");
     w.text("ода");
     w.wait().await;
-    w.click("Songs");
+    w.click("Tracks");
     w.wait().await;
     w.save("42-only-songs");
+    w.click("Play results");
+    w.wait().await;
+    assert!(w.desk().v.recent_start.is_some() || w.desk().audio.is_playing(), "catalog play did not start");
     assert!(w.find("Artists").is_some_and(|p| p.x > 320.), "found kinds stay in reach");
     w.click("All");
     w.key(Key::Char('k'), true, false);
@@ -3426,13 +3422,19 @@ async fn youtube_library_walk() {
     w.press(vec2(launch.left()+2.,launch.center().y));
     w.wait().await;
     assert_eq!(w.desk().route,before);
-    assert!(w.find("Connect YouTube").is_some());
+    assert!(w.find("Continue with Google").is_some());
     w.save("youtube-connect");
+    let connect = w.node("Continue with Google").unwrap().rect;
+    assert!(w.find("Enable YouTube API").is_none());
+    w.click("Google client setup");
+    w.wait().await;
+    w.save("youtube-setup");
+    // The taller setup dialog recenters itself, moving the Done button.
     let done = w.node("Done").unwrap().rect;
-    let connect = w.node("Connect YouTube").unwrap().rect;
+    assert!(w.find("Choose JSON and sign in").is_some());
     let api = w.node("Enable YouTube API").unwrap().rect;
     let client = w.node("Create desktop client").unwrap().rect;
-    assert!(api.right() < client.left() && api.bottom() < connect.top());
+    assert!(api.right() < client.left() && connect.bottom() < api.top());
     assert!(done.height() >= 38. && connect.height() >= 40.);
     w.press(vec2(done.left()-3.,done.center().y));
     assert!(w.desk().youtube.picker);
@@ -3452,9 +3454,10 @@ async fn youtube_library_walk() {
     assert!(!w.desk().youtube.picker);
     w.app.0.set_skin(&mut w.host.ctx, Skin::Spotify);
     w.go(Route::home()).await;
+    w.save("classic-home");
     w.click("YT Sync");
     w.wait().await;
-    assert!(w.find("Connect YouTube").is_some());
+    assert!(w.find("Continue with Google").is_some());
     w.save("youtube-classic");
     w.click("Done");
     w.wait().await;
@@ -3480,6 +3483,6 @@ async fn youtube_library_walk() {
     small.save("studio-small");
     small.click("YT Sync");
     small.wait().await;
-    assert!(small.node("Connect YouTube").unwrap().rect.bottom() < 640.);
+    assert!(small.node("Continue with Google").unwrap().rect.bottom() < 640.);
     small.save("studio-small-dialog");
 }
