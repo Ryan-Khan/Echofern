@@ -1339,6 +1339,7 @@ pub struct Extras {
     pub standard_icons: bool,
     pub standard_panels: bool,
     pub plain_desktop: bool,
+    pub sea_glass: bool,
     pub everyday: everyday::Preferences,
     pub device_profiles: device_profiles::Profiles,
     pub collection_tools: collection_tools::Preferences,

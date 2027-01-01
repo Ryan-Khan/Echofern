@@ -3406,6 +3406,10 @@ async fn youtube_library_walk() {
     w.wait().await;
     let before=w.desk().route.clone();
     w.save("studio-home");
+    w.desk().extra.sea_glass = true;
+    w.frames(8);
+    w.save("sea-glass");
+    w.desk().extra.sea_glass = false;
     for id in ["pine-bay", "sunset-fm", ""] {
         w.desk().extra.theme = id.to_owned();
         w.frames(12);

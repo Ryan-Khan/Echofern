@@ -970,6 +970,10 @@ impl Desk {
                     this.extra.standard_panels ^= true;
                     this.save()
                 }
+                if this.setting_switch(ui, "Studio 95 sea glass tint", this.extra.sea_glass) {
+                    this.extra.sea_glass ^= true;
+                    this.save()
+                }
                 if this.setting_switch(ui, "Windows 95 cloud wallpaper", !this.extra.plain_desktop) {
                     this.extra.plain_desktop ^= true;
                     this.save()

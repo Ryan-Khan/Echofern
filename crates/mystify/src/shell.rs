@@ -533,9 +533,12 @@ impl Desk {
             ctx.theme.regular.tint = Some(panel.fade(0.60));
             ctx.theme.thick.tint = Some(panel.fade(0.76));
         }
-        if studio {
-            ctx.theme.regular.tint=Some(Color::hex(0x08254c).fade(0.52));
-            ctx.theme.thick.tint=Some(Color::hex(0x0c2b55).fade(0.52));
+        if studio && self.extra.sea_glass {
+            ctx.theme.regular = sea_lens(ctx.theme.regular, self.extra.glass_blur, false);
+            ctx.theme.thick = sea_lens(ctx.theme.thick, self.extra.glass_blur, true);
+        } else if studio {
+            ctx.theme.regular.tint = Some(Color::hex(0x08254c).fade(0.52));
+            ctx.theme.thick.tint = Some(Color::hex(0x0c2b55).fade(0.52));
         }
         if css::spotify() {
             let all = ctx.screen;

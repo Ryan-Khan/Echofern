@@ -2,6 +2,21 @@
 use super::*;
 
 pub const POCKET_PANEL: Color = Color::hex(0x102d4b);
+const SEA_GLASS: Color = Color::hex(0x007e7c);
+
+pub fn sea_lens(base: Material, blur: Option<f32>, player: bool) -> Material {
+    Material {
+        tint: Some(SEA_GLASS.fade(if player { 0.40 } else { 0.36 })),
+        blur: blur.unwrap_or(16.).clamp(0., 64.),
+        saturation: 1.38,
+        refraction: 22.,
+        depth: 16.,
+        dark_range: if player { (0.025, 0.25) } else { (0.035, 0.33) },
+        rim: 0.92,
+        ..base
+    }
+}
+
 pub const PAPER: Color = Color::hex(0xf8f4e8);
 pub const PINE: Color = Color::hex(0x142a23);
 
@@ -156,15 +171,27 @@ pub fn win95(p: &mut Painter<'_>, a: Rect, setup: bool) {
 
 /// Refract the wallpaper before drawing type or the controls on top of the lens.
 pub fn studio_sheet(p: &mut Painter<'_>, a: Rect, alpha: f32, blur: f32) {
-    studio_lens(p, a, alpha, blur, 18., true);
+    studio_lens(p, a, alpha, blur, 18., StudioSurface::Grid);
 }
 
 /// Peripheral panes diffuse the wallpaper without overlaying the center grid.
-pub fn studio_frost(p: &mut Painter<'_>, a: Rect, blur: f32, radius: f32) {
-    studio_lens(p, a, 1., (blur * 1.65).clamp(0., 64.), radius, false);
+pub fn studio_frost(p: &mut Painter<'_>, a: Rect, blur: f32, radius: f32, sea_glass: bool) {
+    let (surface, scale) = if sea_glass && css::active().panel == Some(POCKET_PANEL) {
+        (StudioSurface::Sea, 0.88)
+    } else {
+        (StudioSurface::Frost, 1.65)
+    };
+    studio_lens(p, a, 1., (blur * scale).clamp(0., 64.), radius, surface);
 }
 
-fn studio_lens(p: &mut Painter<'_>, a: Rect, alpha: f32, blur: f32, radius: f32, paper: bool) {
+#[derive(PartialEq)]
+enum StudioSurface {
+    Grid,
+    Frost,
+    Sea,
+}
+
+fn studio_lens(p: &mut Painter<'_>, a: Rect, alpha: f32, blur: f32, radius: f32, surface: StudioSurface) {
     let material = Material {
         blur,
         refraction: 14.,
@@ -179,11 +206,16 @@ fn studio_lens(p: &mut Painter<'_>, a: Rect, alpha: f32, blur: f32, radius: f32,
         glass_tint_response: 0.,
         ..Material::CLEAR
     };
+    let sea = surface == StudioSurface::Sea;
+    let material = if sea { sea_lens(material, Some(blur), a.width() > a.height()) } else { material };
     p.backdrop_glass(&Glass::new(a, radius, material).presence(alpha).darkness(1.));
-    if paper {
+    if surface == StudioSurface::Grid {
         p.gradient(a, radius, Color::hex(0x163e69).fade(0.55 * alpha),
                    Color::hex(0x031731).fade(0.74 * alpha), vec2(0.28, 1.));
         grid(p, a.shrink(6.), 24., Color::hex(0xa1d7ff).fade(0.047 * alpha));
+    } else if sea {
+        p.gradient(a, radius, Color::hex(0x9dffe9).fade(0.08 * alpha),
+                   Color::hex(0x001f36).fade(0.30 * alpha), vec2(0.35, 1.));
     } else {
         let panel = css::active().panel.unwrap_or(POCKET_PANEL);
         let light = panel.lerp(accent_color(), 0.19);

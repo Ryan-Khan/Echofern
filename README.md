@@ -40,6 +40,15 @@ That copy checks [Ryan-Khan/Echofern releases](https://github.com/Ryan-Khan/Echo
 
 Choose **Liquid Glass** for a floating player or **Echofern** for a full-width player. The default Studio 95 theme uses a blue Windows 95 inspired desktop with pixel clouds, glass panels, ice-blue controls and Monocraft headings. Glass effects depend on your graphics driver. Software rendering uses simpler tints. Switch layouts and customize the font, pixel icons, wallpaper and theme in Settings. Songs without artwork get a local pixel illustration and background. The stereo display uses decorative equalizer bars.
 
+Studio 95 starts with blue glass. The center pane keeps its grid while the library and player blur the wallpaper behind them. Turn on **Studio 95 sea glass tint** in Settings for a lighter, green-blue tint.
+
+<details>
+<summary>Preview the optional sea glass tint</summary>
+
+![Studio 95 with sea glass on the library and player](https://raw.githubusercontent.com/Ryan-Khan/Echofern/main/docs/echofern/sea-glass.png)
+
+</details>
+
 The launcher tiles and window trim take inspiration from [R36S](https://github.com/Ryan-Khan/R36S). The scattered icons and sky draw on [Kela OS](https://github.com/Ryan-Khan/Kela-OS). [Monocraft](https://github.com/IdreesInc/Monocraft) is a Minecraft-inspired typeface under the SIL Open Font License.
 
 Pick a color at the top left of sign-in or change your theme in Settings. Pine Bay has green hills and rounded mint controls. Sunset FM has a striped sun, a city skyline and amber controls. The screenshots use sample data and a simulated pairing code.
@@ -61,6 +70,10 @@ Pick a color at the top left of sign-in or change your theme in Settings. Pine B
 ![Pixel icon pack](https://raw.githubusercontent.com/Ryan-Khan/Echofern/main/docs/echofern/icons.png)
 
 </details>
+
+## Lyrics
+
+Open the microphone on the player to see available lyrics. Coverage varies by recording. If a song has no lyrics, copy your own plain text or timed LRC lyrics and choose **Paste my lyrics**. Echofern saves up to 128 KB per track for the current account on this device. Use the remove control in the lyrics view to clear a saved copy.
 
 ## Connect your YouTube channel
 
