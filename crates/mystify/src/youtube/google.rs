@@ -356,7 +356,7 @@ pub(super) async fn filter_music_video_ids(
                     .collect()
             }
         })
-        .buffer_unordered(8)
+        .buffer_unordered(4)
         .collect()
         .await;
     batches.into_iter().flatten().collect()

@@ -382,7 +382,14 @@ async fn auto_sync_music_playlists(
             let music_ids = google::filter_music_video_ids(client, token, &ids).await;
             if !music_ids.is_empty() {
                 music_items.retain(|e| music_ids.contains(&e.id));
+            } else if playlist.id == "LL" {
+                // If YouTube's videos metadata batch returned empty (quota/throttle),
+                // keep the 120 most recent liked items instead of hammering Spotify with 4,000+ videos.
+                music_items.truncate(120);
             }
+        }
+        if playlist.id == "LL" && music_items.len() > 200 {
+            music_items.truncate(200);
         }
         if music_items.is_empty() {
             lib.synced.remove(&playlist.id);
