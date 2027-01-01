@@ -20,7 +20,7 @@ pub fn set_budget(bytes: u64) {
 pub fn prune_now() {
     prune(&root(), BUDGET.load(Ordering::Relaxed));
 }
-fn hash(s: &str) -> u64 {
+pub(crate) fn hash(s: &str) -> u64 {
     s.bytes().fold(0xcbf29ce484222325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100000001b3))
 }
 /// Only pages that a listener comes back to. The rest is quick, or different every time.

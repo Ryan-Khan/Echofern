@@ -43,6 +43,7 @@ mod model;
 mod stage;
 mod sung;
 mod verse;
+mod personal_lyrics;
 use rust_glass::winit::{
     dpi::PhysicalPosition,
     monitor::MonitorHandle,

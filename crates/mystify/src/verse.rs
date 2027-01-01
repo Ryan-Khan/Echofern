@@ -395,6 +395,20 @@ impl Desk {
                 search.offset_input = format_offset_input(song_offset);
                 ui.ctx.request_repaint();
             }
+            if l.provider.as_deref() == Some(personal_lyrics::SOURCE)
+                && icon(ui, "remove-my-lyrics", sub(foot, 102., 0., 34., 36.), Icon::Trash, "Remove my lyrics", false)
+            {
+                if personal_lyrics::remove(&self.jobs.user, &song.uri) {
+                    let key = Route::Lyrics(song.uri.clone());
+                    self.pages.remove(&key);
+                    self.errors.remove(&key);
+                    ui.ctx.toast(Some(Icon::Check), "Removed personal lyrics");
+                    ui.ctx.request_repaint();
+                } else {
+                    ui.ctx.toast(Some(Icon::Warning), "Could not remove personal lyrics");
+                }
+                return true;
+            }
             if synced && search.offset_open {
                 self.song_offset_popup(ui, song, offset_btn);
             }
@@ -507,6 +521,15 @@ impl Desk {
         let is_local = local_files::is_local_uri(&song.uri);
         let has_lyrics_source =
             song.uri.starts_with("spotify:track:") || is_local;
+        if has_lyrics_source && !is_local && self.v.offline
+            && !self.pages.contains_key(&key) && !self.errors.contains_key(&key)
+        {
+            if let Some(l) = personal_lyrics::load(&self.jobs.user, &song.uri) {
+                self.pages.insert(key.clone(), Arc::new(Page::Lyrics(l)));
+            } else {
+                self.errors.insert(key.clone(), "Offline");
+            }
+        }
         if has_lyrics_source && (is_local || !self.v.offline) {
             if song.uri.starts_with("spotify:track:") {
                 if let Ok(mut map) = self.jobs.tracks.lock() {
@@ -526,33 +549,30 @@ impl Desk {
         let has_lyrics_source =
             song.uri.starts_with("spotify:track:") || is_local;
         let page = self.lyrics_of(song);
-        let Some(Page::Lyrics(l)) = page.as_deref() else {
-            if self.v.offline && !is_local {
-                state(
-                    ui,
-                    Icon::Lyrics,
-                    tr("Offline"),
-                    tr("Lyrics require an internet connection."),
-                    None,
-                );
-                return;
-            }
+        let Some(Page::Lyrics(l)) = page.as_deref().filter(|p| matches!(p, Page::Lyrics(l) if !l.lines.is_empty())) else {
             if self.loading.contains_key(&key) {
                 spinner(ui, a.center(), 1.);
                 return;
             }
-            center(ui, a, tr("Lyrics unavailable"), 21., Weight::Bold, WHITE);
-            if has_lyrics_source
-                && pill(
-                    ui,
-                    "retry",
-                    Rect::from_center_size(a.center() + vec2(0., 54.), vec2(112., 36.)),
-                    tr("Retry"),
-                    Some(Icon::Repeat),
-                    false,
-                )
-            {
-                self.reload(key)
+            let offline = self.v.offline && !is_local;
+            let heading = if offline { tr("Offline") } else { tr("Lyrics unavailable") };
+            center(ui, a.translate(vec2(0., -40.)), heading, 21., Weight::Bold, WHITE);
+            if has_lyrics_source {
+                let button = Rect::from_center_size(a.center() + vec2(0., 12.), vec2(190., 38.));
+                if pill(ui, "paste-my-lyrics", button, "Paste my lyrics", Some(Icon::Lyrics), true) {
+                    let text = ui.ctx.clipboard_text().unwrap_or_default();
+                    match personal_lyrics::save(&self.jobs.user, &song.uri, &text) {
+                        Ok(l) => {
+                            self.errors.remove(&key);
+                            self.pages.insert(key.clone(), Arc::new(Page::Lyrics(l)));
+                            ui.ctx.toast(Some(Icon::Check), "Lyrics saved on this device");
+                        }
+                        Err(message) => ui.ctx.toast(Some(Icon::Warning), message),
+                    }
+                }
+                if !offline && pill(ui, "retry", button.translate(vec2(0., 46.)), tr("Retry"), Some(Icon::Repeat), false) {
+                    self.reload(key);
+                }
             }
             return;
         };

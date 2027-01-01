@@ -550,6 +550,12 @@ impl Jobs {
                 page
             });
         }
+        if let Route::Lyrics(uri) = r {
+            let (user, track) = (self.user.clone(), uri.clone());
+            if let Ok(Some(l)) = tokio::task::spawn_blocking(move || personal_lyrics::load(&user, &track)).await {
+                return Ok(Page::Lyrics(l));
+            }
+        }
         match self.fetch_online(r).await {
             Ok(page) => {
                 let used_network = !matches!(

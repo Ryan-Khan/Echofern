@@ -35,10 +35,10 @@ fn slab(id: &str, a: Rect) -> Panel {
     let clear = Material { tint: None, shadow: 0., glass_tint_response: 0., ..Material::REGULAR };
     Panel::new(id, a).padding(0.).material(clear)
 }
-fn face(ui: &mut Ui, a: Rect, radius: f32, has_bg: bool) {
+fn face(ui: &mut Ui, a: Rect, radius: f32, has_bg: bool, blur: f32) {
     let mut p = ui.painter();
-    if css::active().panel==Some(POCKET_PANEL) {
-        studio_sheet(&mut p,a,1.,18.);
+    if pixel_desktop() {
+        studio_frost(&mut p, a, blur, 18.);
         return;
     }
     p.fill(a, radius, panel_color().fade(if has_bg { 0.7 } else { 1. }));
@@ -80,6 +80,7 @@ impl Desk {
     pub fn spotify_layout(&mut self, ctx: &mut Context) {
         let (t, s) = (self.look, ctx.screen);
         let gap = t.gap;
+        let blur = self.extra.glass_blur.unwrap_or(18.);
         self.v.library_typing = false;
         self.v.playlist_find_typing = false;
         let strip = if self.v.fullscreen { 0. } else { chrome::top_inset(34.) };
@@ -179,7 +180,7 @@ impl Desk {
             if !full_page && !auto_hide {
                 slab("library", shelf).presence(1. - expand).show(ctx, |ui| {
                     ui.clip = ui.clip.intersect(shelf);
-                    face(ui, shelf, t.radius, has_bg);
+                    face(ui, shelf, t.radius, has_bg, blur);
                     if fold > 0.5 { self.spotify_rail(ui) } else { self.spotify_shelf(ui) }
                 });
                 self.library_edge(ctx, shelf, edge, room);
@@ -244,7 +245,7 @@ impl Desk {
             }
             slab("mix-panel", mix_rect).presence(mix_t).padding(0.).show(ctx, |ui| {
                 ui.clip = ui.clip.intersect(mix_rect);
-                face(ui, mix_rect, t.radius, has_bg);
+                face(ui, mix_rect, t.radius, has_bg, blur);
                 self.spotify_mix_editor(ui);
             });
         }
@@ -252,10 +253,10 @@ impl Desk {
             let bar = self.v.floating[0];
             region(ctx, "player", bar, |ui| {
                 ui.opacity = 1. - expand;
-                if has_bg {
+                if has_bg && !pixel_desktop() {
                     ui.painter().fill(bar, 0., css::active().bg_top.unwrap_or(Color::BLACK).fade(0.38));
                 }
-                if theme.parts.get(Part::PlayerFrame) == 1 {
+                if theme.parts.get(Part::PlayerFrame) == 1 && !pixel_desktop() {
                     let a = player_frame(bar, gap, player_top);
                     ui.painter().fill(a, t.radius, panel_color());
                     outline(&mut ui.painter(), a, t.radius, 1.);
@@ -274,7 +275,7 @@ impl Desk {
             slab("inspector", side).show(ctx, |ui| {
                 // It slides out from the library when that is on the right.
                 ui.clip = ui.clip.intersect(Rect { min: side.min, max: vec2(end, side.bottom()) });
-                face(ui, side, t.radius, has_bg);
+                face(ui, side, t.radius, has_bg, blur);
                 self.side_panel(ui)
             });
         }
@@ -297,7 +298,7 @@ impl Desk {
                 Pane::Connect | Pane::AudioOutput => tr("Devices"),
                 _ => "",
             };
-            let player = if theme.parts.get(Part::PlayerFrame) == 1 { tr("Now playing") } else { "" };
+            let player = if theme.parts.get(Part::PlayerFrame) == 1 && !pixel_desktop() { tr("Now playing") } else { "" };
             let shown = 1. - expand;
             for (a, name, shown) in [
                 (shelf, if fold > 0.5 || full_page { "" } else { tr("Library") }, shown * hover_t),
@@ -434,7 +435,10 @@ impl Desk {
         let has_bg = self.has_background();
         region(ctx, "top-bar", a, |ui| {
             ui.opacity = shown;
-            if has_bg {
+            if pixel_desktop() {
+                let lens = a.shrink2(vec2(4., 3.));
+                studio_frost(&mut ui.painter(), lens, self.extra.glass_blur.unwrap_or(18.), 16.);
+            } else if has_bg {
                 // Up to the edge of the window, whose buttons are above it.
                 let a = Rect { min: vec2(a.left(), ui.ctx.screen.top()), max: a.max };
                 ui.painter().fill(a, 0., css::active().bg_top.unwrap_or(Color::BLACK).fade(0.32));
@@ -639,7 +643,12 @@ impl Desk {
         })
     }
     fn spotify_bar(&mut self, ui: &mut Ui, a: Rect) {
-        control_tray(ui, a.shrink2(vec2(3., 2.)));
+        let frame = a.shrink2(vec2(3., 2.));
+        if pixel_desktop() {
+            studio_frost(&mut ui.painter(), frame, self.extra.glass_blur.unwrap_or(18.), 16.);
+        } else {
+            control_tray(ui, frame);
+        }
         self.player_wheel(ui, a);
         let speaking = self.audio.now_playing.as_ref().is_some_and(|t| t.narration.is_some());
         if speaking {

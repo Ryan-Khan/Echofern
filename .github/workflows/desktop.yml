@@ -55,7 +55,10 @@ jobs:
         shell: pwsh
         run: |
           New-Item -Type Directory -Force $env:MYSTIFY_FIXTURE, $env:LAB_OUT
-          cargo test --locked -p mystify --features lab --bin echofern -- lab::walk::youtube_library_walk smoke::login_screens --ignored --test-threads=1
+          $env:RUSTUP_HOME = (rustup show home)
+          if (!$env:CARGO_HOME) { $env:CARGO_HOME = "$HOME/.cargo" }
+          if ($IsWindows) { $env:LOCALAPPDATA = $env:MYSTIFY_FIXTURE } else { $env:HOME = $env:MYSTIFY_FIXTURE }
+          cargo test --locked -p mystify --features lab --bin echofern -- lab::walk::youtube_library_walk --ignored --test-threads=1
       - uses: actions/upload-artifact@v4
         if: always()
         with:

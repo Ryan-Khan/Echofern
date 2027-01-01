@@ -156,7 +156,15 @@ pub fn win95(p: &mut Painter<'_>, a: Rect, setup: bool) {
 
 /// Refract the wallpaper before drawing type or the controls on top of the lens.
 pub fn studio_sheet(p: &mut Painter<'_>, a: Rect, alpha: f32, blur: f32) {
-    let radius = 18.;
+    studio_lens(p, a, alpha, blur, 18., true);
+}
+
+/// Peripheral panes diffuse the wallpaper without overlaying the center grid.
+pub fn studio_frost(p: &mut Painter<'_>, a: Rect, blur: f32, radius: f32) {
+    studio_lens(p, a, 1., (blur * 1.65).clamp(0., 64.), radius, false);
+}
+
+fn studio_lens(p: &mut Painter<'_>, a: Rect, alpha: f32, blur: f32, radius: f32, paper: bool) {
     let material = Material {
         blur,
         refraction: 14.,
@@ -172,19 +180,16 @@ pub fn studio_sheet(p: &mut Painter<'_>, a: Rect, alpha: f32, blur: f32) {
         ..Material::CLEAR
     };
     p.backdrop_glass(&Glass::new(a, radius, material).presence(alpha).darkness(1.));
-    p.gradient(
-        a,
-        radius,
-        Color::hex(0x163e69).fade(0.55 * alpha),
-        Color::hex(0x031731).fade(0.74 * alpha),
-        vec2(0.28, 1.),
-    );
-    grid(
-        p,
-        a.shrink(6.),
-        24.,
-        Color::hex(0xa1d7ff).fade(0.047 * alpha),
-    );
+    if paper {
+        p.gradient(a, radius, Color::hex(0x163e69).fade(0.55 * alpha),
+                   Color::hex(0x031731).fade(0.74 * alpha), vec2(0.28, 1.));
+        grid(p, a.shrink(6.), 24., Color::hex(0xa1d7ff).fade(0.047 * alpha));
+    } else {
+        let panel = css::active().panel.unwrap_or(POCKET_PANEL);
+        let light = panel.lerp(accent_color(), 0.19);
+        p.gradient(a, radius, light.fade(0.50 * alpha),
+                   panel.lerp(Color::BLACK, 0.34).fade(0.70 * alpha), vec2(0.15, 1.));
+    }
     p.stroke(a, radius, 1., Color::hex(0xd5faff).fade(0.48 * alpha));
     p.stroke(
         a.shrink(1.),
