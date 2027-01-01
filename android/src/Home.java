@@ -1617,7 +1617,8 @@ public final class Home extends Activity {
                             List<YtSync.Entry> entries = YtSync.fetchPlaylistItems(plId, apiKey);
                             YtSync.Snapshot snap = ytSync.syncEntries(plId, "YT " + plId.substring(0, Math.min(8, plId.length())), entries, pool);
                             handler.post(() -> {
-                                Toast.makeText(this, snap.matchedCount() + " matched, " + snap.missingCount() + " missing", Toast.LENGTH_LONG).show();
+                                String msg = snap == null ? ytSync.lastMessage : (snap.matchedCount() + " matched, " + snap.missingCount() + " missing");
+                                Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
                                 renderActiveTab();
                             });
                         } catch (Exception e) {
@@ -1627,7 +1628,8 @@ public final class Home extends Activity {
                 } else {
                     List<YtSync.Entry> entries = YtSync.parseLines(raw);
                     YtSync.Snapshot snap = ytSync.syncEntries("manual-" + System.currentTimeMillis(), "Imported list", entries, pool);
-                    Toast.makeText(this, snap.matchedCount() + " matched, " + snap.missingCount() + " missing", Toast.LENGTH_LONG).show();
+                    String msg = snap == null ? ytSync.lastMessage : (snap.matchedCount() + " matched, " + snap.missingCount() + " missing");
+                    Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
                     renderActiveTab();
                 }
             }).show();

@@ -214,31 +214,23 @@ async fn run(jobs: &Jobs, task: Task, current: Arc<Library>) -> Result<(Arc<Libr
         lib.credentials = Some(creds);
         let mut batch = SearchBatch::default();
         if matches!(task, Task::Automatic) {
-            let ids: Vec<_> = lib.synced.keys().cloned().collect();
-            let mut failed = 0;
-            for id in &ids {
-                let result = async {
-                    let items = google::list(&client, &token, Some(id)).await?;
-                    resolve(jobs, &mut batch, items, lib.synced.get(id)).await
-                }
-                .await;
-                match result {
-                    Ok(snapshot) => {
-                        lib.synced.insert(id.clone(), snapshot);
-                    }
-                    Err(_) => failed += 1,
-                }
+            // Re-scan playlists so newly created mixes & music playlists are picked up automatically.
+            if let Ok(fresh) = google::list(&client, &token, None).await {
+                lib.playlists = fresh;
+                lib.synced
+                    .retain(|id, _| lib.playlists.iter().any(|p| p.id == *id));
             }
-            if failed == 0 {
-                "Songs are up to date.".into()
-            } else {
-                format!("{failed} playlists could not refresh. Their local copies are unchanged.")
-            }
+            let summary = auto_sync_music_playlists(jobs, &client, &token, &mut lib, &mut batch).await;
+            summary
         } else if let Task::Sync(id) = task {
             let items = google::list(&client, &token, Some(&id)).await?;
-            let snapshot = resolve(jobs, &mut batch, items, lib.synced.get(&id)).await?;
+            let music_items: Vec<Entry> = items
+                .into_iter()
+                .filter(matching::is_music_entry)
+                .collect();
+            let snapshot = resolve(jobs, &mut batch, music_items, lib.synced.get(&id)).await?;
             let summary = format!(
-                "Synced {} songs from {} items. Skipped {}.",
+                "Synced {} songs from {} music items. Skipped {}.",
                 snapshot.tracks.len(),
                 snapshot.sources.len(),
                 snapshot.missing()
@@ -249,14 +241,73 @@ async fn run(jobs: &Jobs, task: Task, current: Arc<Library>) -> Result<(Arc<Libr
             lib.playlists = google::list(&client, &token, None).await?;
             lib.synced
                 .retain(|id, _| lib.playlists.iter().any(|p| p.id == *id));
-            format!(
-                "{} playlists from your YouTube channel.",
-                lib.playlists.len()
-            )
+            auto_sync_music_playlists(jobs, &client, &token, &mut lib, &mut batch).await
         }
     };
     save(&path, &lib)?;
     Ok((Arc::new(lib), message))
+}
+
+async fn auto_sync_music_playlists(
+    jobs: &Jobs,
+    client: &reqwest::Client,
+    token: &str,
+    lib: &mut Library,
+    batch: &mut SearchBatch,
+) -> String {
+    let playlists = lib.playlists.clone();
+    let mut synced_lists = 0usize;
+    let mut skipped_non_music = 0usize;
+    let mut failed = 0usize;
+    let mut total_songs = 0usize;
+    let total = playlists.len();
+
+    for (idx, playlist) in playlists.iter().enumerate() {
+        if matching::is_non_music_playlist(&playlist.title) {
+            lib.synced.remove(&playlist.id);
+            skipped_non_music += 1;
+            continue;
+        }
+        jobs.send(Event::YouTube(Update::Progress(format!(
+            "Scanning YouTube list {} of {total}: {}…",
+            idx + 1,
+            playlist.title
+        ))));
+        let items = match google::list(client, token, Some(&playlist.id)).await {
+            Ok(items) => items,
+            Err(_) => {
+                failed += 1;
+                continue;
+            }
+        };
+        if !matching::looks_like_music_playlist(&playlist.title, &items) {
+            lib.synced.remove(&playlist.id);
+            skipped_non_music += 1;
+            continue;
+        }
+        let music_items: Vec<Entry> = items
+            .into_iter()
+            .filter(matching::is_music_entry)
+            .collect();
+        match resolve(jobs, batch, music_items, lib.synced.get(&playlist.id)).await {
+            Ok(snapshot) => {
+                total_songs += snapshot.tracks.len();
+                lib.synced.insert(playlist.id.clone(), snapshot);
+                synced_lists += 1;
+            }
+            Err(_) => failed += 1,
+        }
+    }
+
+    if failed > 0 {
+        format!(
+            "Auto-synced {synced_lists} music playlists ({total_songs} songs). Skipped {skipped_non_music} non-music. {failed} failed."
+        )
+    } else {
+        format!(
+            "Auto-synced {synced_lists} music playlists ({total_songs} songs). Skipped {skipped_non_music} non-music."
+        )
+    }
 }
 
 // Keep only the chosen result, scoped to this account and this refresh.

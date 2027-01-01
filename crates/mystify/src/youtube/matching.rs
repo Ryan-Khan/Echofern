@@ -72,6 +72,92 @@ pub(super) fn query(item: &Entry) -> Option<String> {
     Some(query)
 }
 
+const NON_MUSIC_PLAYLIST_WORDS: &[&str] = &[
+    "tutorial",
+    "tutorials",
+    "coding",
+    "programming",
+    "gaming",
+    "gameplay",
+    "vlog",
+    "vlogs",
+    "podcast",
+    "podcasts",
+    "lecture",
+    "lectures",
+    "course",
+    "courses",
+    "recipe",
+    "recipes",
+    "cooking",
+    "documentary",
+    "review",
+    "reviews",
+    "unboxing",
+    "walkthrough",
+    "news",
+    "comedy",
+    "highlights",
+    "trailer",
+    "trailers",
+    "fitness",
+    "workout",
+    "watch later",
+];
+
+const MUSIC_CHANNEL_SUFFIXES: &[&str] = &[" - Topic", "VEVO", "Records", "Music"];
+
+/// True if a playlist title clearly marks it as non-music content.
+pub(super) fn is_non_music_playlist(title: &str) -> bool {
+    let lower = title.to_lowercase();
+    let padded = format!(" {lower} ");
+    NON_MUSIC_PLAYLIST_WORDS.iter().any(|w| {
+        if w.contains(' ') {
+            lower.contains(w)
+        } else {
+            padded.contains(&format!(" {w} "))
+                || lower
+                    .split(|c: char| !c.is_alphanumeric())
+                    .any(|tok| tok == *w)
+        }
+    })
+}
+
+/// True if a video entry looks like a real music track (not reaction/podcast/tutorial/vlog).
+pub(super) fn is_music_entry(item: &Entry) -> bool {
+    if query(item).is_none() {
+        return false;
+    }
+    true
+}
+
+/// True if a YouTube playlist or Mix is primarily music and should be auto-exported.
+/// Non-music playlists are skipped automatically.
+pub(super) fn looks_like_music_playlist(playlist_title: &str, items: &[Entry]) -> bool {
+    if is_non_music_playlist(playlist_title) {
+        return false;
+    }
+    if items.is_empty() {
+        return false;
+    }
+    let mut music_count = 0usize;
+    let mut topic_or_vevo = 0usize;
+    for item in items {
+        if is_music_entry(item) {
+            music_count += 1;
+            if MUSIC_CHANNEL_SUFFIXES
+                .iter()
+                .any(|s| item.channel.ends_with(s))
+            {
+                topic_or_vevo += 1;
+            }
+        }
+    }
+    // Strong music signal: at least 60% valid music entries, OR at least 40% with Topic/VEVO channels.
+    let total = items.len();
+    music_count * 5 >= total * 3 || (topic_or_vevo >= 2 && music_count * 5 >= total * 2)
+}
+
 // A title alone is weak evidence. Require artist evidence from the title or
 // uploader too, and keep distinct recordings separate.
 pub(super) fn choose(item: &Entry, tracks: Vec<Track>) -> Option<Track> {
@@ -218,5 +304,26 @@ mod tests {
             vec![candidate("Snowfall", "Aurora Blue")]
         )
         .is_none());
+    }
+
+    #[test]
+    fn music_only_playlist_detection() {
+        let music_items = vec![
+            entry("Snowfall", "Aurora Blue - Topic"),
+            entry("Midnight Drive (Official Audio)", "Neon Wave VEVO"),
+            entry("Rainy Day", "LoFi Beats"),
+        ];
+        assert!(looks_like_music_playlist("My Mix 1", &music_items));
+        assert!(looks_like_music_playlist("Late Night Vibes", &music_items));
+        assert!(!looks_like_music_playlist("Coding Tutorials", &music_items));
+        assert!(!looks_like_music_playlist("Podcasts & Interviews", &music_items));
+
+        let mixed_junk = vec![
+            entry("Python tutorial for beginners", "DevChannel"),
+            entry("Phone unboxing review", "TechGuy"),
+            entry("Snowfall reaction", "Reactor"),
+        ];
+        assert!(!looks_like_music_playlist("Favorites", &mixed_junk));
+        assert!(!looks_like_music_playlist("Empty list", &[]));
     }
 }
