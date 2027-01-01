@@ -167,15 +167,24 @@ impl State {
         if done == 0 || total == 0 || done >= total {
             return None;
         }
+        // Wait for a small sample so track 1 never flashes a wild number like "362m left".
+        if done < 10 && total > 30 {
+            return Some("Estimating…".into());
+        }
         let elapsed = self.started_at?.elapsed().as_secs_f32();
-        if elapsed < 0.4 {
+        if elapsed < 0.8 {
             return Some("Estimating…".into());
         }
         let remaining = ((elapsed / done as f32) * (total - done) as f32).round() as u64;
-        if remaining >= 60 {
-            Some(format!("~{}m {:02}s left", remaining / 60, remaining % 60))
+        if remaining < 10 {
+            Some("~5s".into())
+        } else if remaining < 30 {
+            Some("~20s".into())
+        } else if remaining < 60 {
+            Some("< 1 min".into())
         } else {
-            Some(format!("~{}s left", remaining.max(1)))
+            let mins = ((remaining + 30) / 60).max(1);
+            Some(format!("~{mins} min"))
         }
     }
 
@@ -291,10 +300,13 @@ async fn run(jobs: &Jobs, task: Task, current: Arc<Library>) -> Result<(Arc<Libr
             summary
         } else if let Task::Sync(id) = task {
             let items = google::list(&client, &token, Some(&id)).await?;
-            let music_items: Vec<Entry> = items
+            let mut music_items: Vec<Entry> = items
                 .into_iter()
                 .filter(matching::is_music_entry)
                 .collect();
+            if id == "LL" && music_items.len() > 200 {
+                music_items.truncate(200);
+            }
             let snapshot = resolve(jobs, &mut batch, music_items, lib.synced.get(&id)).await?;
             let summary = format!(
                 "Synced {} songs from {} music items. Skipped {}.",
