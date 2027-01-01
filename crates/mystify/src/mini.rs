@@ -297,6 +297,8 @@ impl MiniWindow {
             MINI_MIN_W.min(f64::from(p.width) / scale),
             MINI_MIN_H.min(f64::from(p.height) / scale),
         )));
+        w.set_max_inner_size(Some(LogicalSize::new(MINI_W, MINI_H)));
+        w.set_resizable(false);
         w.set_window_level(WindowLevel::AlwaysOnTop);
         chrome::compact(w, true);
         request(w, p);
@@ -311,6 +313,8 @@ impl MiniWindow {
         self.lyrics_bar=false;
         self.lyrics_bar_prev=None;
         w.set_window_level(WindowLevel::Normal);
+        w.set_max_inner_size(None);
+        w.set_resizable(true);
         chrome::compact(w, false);
         let old_monitor = saved.monitor.and_then(|old| w.available_monitors()
             .map(|m| monitor_placement(&m))
@@ -371,6 +375,13 @@ struct Layout {
     elapsed: Rect, seek: Rect, duration: Rect,
 }
 fn layout(a: Rect) -> Layout {
+    // Safety net for Wayland compositors during unmaximize→mini transitions:
+    // never stretch the mini player across a full-screen surface.
+    let a = if a.width() > 460. && a.height() > 260. {
+        Rect::from_center_size(a.center(), vec2(MINI_W as f32, MINI_H as f32))
+    } else {
+        a
+    };
     let w=a.width();let h=a.height();
     let shape=if w>=190.&&h>=190.&&w/h<=1.35 {MiniShape::Cover}
         else if h<124. {MiniShape::Bar}else{MiniShape::Rectangle};
