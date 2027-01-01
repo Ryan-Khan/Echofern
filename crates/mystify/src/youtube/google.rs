@@ -90,7 +90,13 @@ fn desktop_client(mut creds: Credentials) -> Result<Credentials> {
     Ok(creds)
 }
 
-fn authorize(saved: Option<Credentials>) -> Result<(Credentials, String, String, String)> {
+fn authorize<F>(
+    saved: Option<Credentials>,
+    on_url: F,
+) -> Result<(Credentials, String, String, String)>
+where
+    F: FnOnce(&str),
+{
     let creds = match saved {
         Some(saved) => desktop_client(saved)?,
         None => app_client()?,
@@ -121,8 +127,9 @@ fn authorize(saved: Option<Credentials>) -> Result<(Credentials, String, String,
         ("code_challenge", &challenge),
         ("code_challenge_method", "S256"),
     ]);
+    on_url(url.as_str());
     rust_glass::app::try_open_url(url.as_str())
-        .map_err(|_| "Could not open your browser. Check the default browser and try again.")?;
+        .map_err(|_| "Could not open your browser. Copy the link below and open it manually.")?;
     let start = Instant::now();
     while start.elapsed() < Duration::from_secs(180) {
         let Ok((mut stream, _)) = listener.accept() else {
@@ -147,11 +154,15 @@ fn authorize(saved: Option<Credentials>) -> Result<(Credentials, String, String,
     Err("Google sign-in timed out. Connect again.")
 }
 
-pub(super) async fn login(
+pub(super) async fn login<F>(
     client: &Client,
     stored: Option<Credentials>,
     interactive: bool,
-) -> Result<(Credentials, String)> {
+    on_url: F,
+) -> Result<(Credentials, String)>
+where
+    F: FnOnce(&str) + Send + 'static,
+{
     let (mut creds, mut form) = if !interactive {
         let creds = stored.ok_or("Connect YouTube first.")?;
         let token = creds.refresh_token.clone();
@@ -164,7 +175,7 @@ pub(super) async fn login(
         )
     } else {
         let (creds, code, verifier, redirect) =
-            tokio::task::spawn_blocking(move || authorize(stored))
+            tokio::task::spawn_blocking(move || authorize(stored, on_url))
                 .await
                 .map_err(|_| "Sign-in stopped.")??;
         (

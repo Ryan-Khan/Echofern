@@ -67,10 +67,10 @@ impl Desk {
         }
         let screen = ctx.screen;
         let height =
-            if self.youtube.library.credentials.is_some() || !self.youtube.message.is_empty() {
+            if self.youtube.library.credentials.is_some() || self.youtube.busy {
                 520.
             } else {
-                360.
+                430.
             };
         let area = Rect::from_center_size(
             screen.center() + vec2(0., 12. * (1. - t)),
@@ -113,9 +113,23 @@ impl Desk {
                     ui.painter()
                         .fill(area, 24., spotify::panel_color().fade(0.94));
                 }
+                let show_back = self.youtube.busy || !self.youtube.message.is_empty();
+                if show_back {
+                    if pill(
+                        ui,
+                        "yt-back",
+                        sub(area, 14., 14., 38., 38.),
+                        "",
+                        Some(Icon::ChevronLeft),
+                        false,
+                    ) {
+                        self.youtube.cancel_sign_in();
+                    }
+                }
+                let title_x = if show_back { 56. } else { 22. };
                 text(
                     ui,
-                    sub(area, 22., 14., area.width() - 110., 37.),
+                    sub(area, title_x, 14., area.width() - title_x - 110., 37.),
                     "Sync YouTube",
                     22.,
                     Weight::Bold,
@@ -214,6 +228,40 @@ impl Desk {
             para(ui, "Pick your playlists. Only matched Spotify songs appear in your library. Your originals stay unchanged.");
             if self.youtube.busy {
                 setting_hint(ui, &self.youtube.message);
+                let actions = row(ui, 40.);
+                let half = (actions.width() - 8.) / 2.;
+                if let Some(url) = self.youtube.auth_url.clone() {
+                    if pill(
+                        ui,
+                        "yt-copy-link",
+                        sub(actions, 0., 0., half, 40.),
+                        "Copy link",
+                        Some(Icon::Copy),
+                        true,
+                    ) {
+                        ui.ctx.copy_text(url);
+                        ui.ctx.toast(Some(Icon::Check), "Google sign-in link copied");
+                    }
+                    if pill(
+                        ui,
+                        "yt-cancel-auth",
+                        sub(actions, half + 8., 0., half, 40.),
+                        "Back",
+                        Some(Icon::ChevronLeft),
+                        false,
+                    ) {
+                        self.youtube.cancel_sign_in();
+                    }
+                } else if pill(
+                    ui,
+                    "yt-cancel-auth",
+                    actions,
+                    "Back",
+                    Some(Icon::ChevronLeft),
+                    false,
+                ) {
+                    self.youtube.cancel_sign_in();
+                }
                 return;
             }
             let connect = row(ui, 46.);

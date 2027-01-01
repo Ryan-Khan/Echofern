@@ -55,6 +55,7 @@ pub(crate) struct State {
     pub(crate) picker: bool,
     next_refresh: Option<std::time::Instant>,
     message: String,
+    auth_url: Option<String>,
 }
 
 fn location(user: &str) -> PathBuf {
@@ -96,6 +97,7 @@ fn save(path: &Path, lib: &Library) -> Result<()> {
 
 pub(crate) enum Update {
     Progress(String),
+    AuthUrl(String),
     Done(Result<(Arc<Library>, String)>),
 }
 enum Task {
@@ -125,8 +127,10 @@ impl State {
     pub(crate) fn receive(&mut self, update: Update) {
         match update {
             Update::Progress(s) => self.message = s,
+            Update::AuthUrl(u) => self.auth_url = Some(u),
             Update::Done(result) => {
                 self.busy = false;
+                self.auth_url = None;
                 match result {
                     Ok((library, msg)) => {
                         self.library = library;
@@ -136,6 +140,16 @@ impl State {
                 }
             }
         }
+    }
+
+    pub(crate) fn cancel_sign_in(&mut self) {
+        if let Some(job) = self.job.take() {
+            job.abort();
+        }
+        self.busy = false;
+        self.confirm = false;
+        self.auth_url = None;
+        self.message.clear();
     }
 
     fn start(&mut self, jobs: &Jobs, task: Task) {
@@ -151,6 +165,7 @@ impl State {
         }
         self.busy = true;
         self.confirm = false;
+        self.auth_url = None;
         self.message = match task {
             Task::Connect => "Choose your Google account in the browser…",
             Task::Refresh => "Refreshing playlists…",
@@ -210,7 +225,11 @@ async fn run(jobs: &Jobs, task: Task, current: Arc<Library>) -> Result<(Arc<Libr
             .build()
             .map_err(|_| NETWORK)?;
         let interactive = matches!(task, Task::Connect);
-        let (creds, token) = google::login(&client, lib.credentials.take(), interactive).await?;
+        let jobs_for_url = jobs.clone();
+        let (creds, token) = google::login(&client, lib.credentials.take(), interactive, move |u| {
+            jobs_for_url.send(Event::YouTube(Update::AuthUrl(u.to_owned())));
+        })
+        .await?;
         lib.credentials = Some(creds);
         let mut batch = SearchBatch::default();
         if matches!(task, Task::Automatic) {
