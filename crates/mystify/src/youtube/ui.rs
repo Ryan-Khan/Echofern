@@ -290,7 +290,7 @@ impl Desk {
                     _ => (),
                 }
             } else {
-                match buttons(ui, &["Refresh lists", "Reconnect", "Disconnect"], Some(0)) {
+                match buttons(ui, &["Sync now", "Reconnect", "Disconnect"], Some(0)) {
                     Some(0) => self.youtube.start(&self.jobs, Task::Refresh),
                     Some(1) => self.youtube.start(&self.jobs, Task::Connect),
                     Some(2) => self.youtube.confirm = true,
@@ -301,7 +301,7 @@ impl Desk {
         setting_hint(ui, &self.youtube.message);
         setting_hint(
             ui,
-            "Only matched songs appear in your library. Sync again to update a playlist now.",
+            "Sync now scans your YouTube library and imports only music playlists & songs.",
         );
         if lib.playlists.is_empty() {
             para(
