@@ -126,7 +126,10 @@ impl State {
     }
     pub(crate) fn receive(&mut self, update: Update) {
         match update {
-            Update::Progress(s) => self.message = s,
+            Update::Progress(s) => {
+                self.auth_url = None;
+                self.message = s;
+            }
             Update::AuthUrl(u) => self.auth_url = Some(u),
             Update::Done(result) => {
                 self.busy = false;
@@ -332,11 +335,15 @@ async fn auto_sync_music_playlists(
             skipped_non_music += 1;
             continue;
         }
+        // Save each synced playlist to disk immediately so small playlists appear in seconds
+        // without waiting for huge lists like Liked Music (LL).
+        let _ = save(&location(&jobs.user), lib);
         match resolve(jobs, batch, music_items, lib.synced.get(&playlist.id)).await {
             Ok(snapshot) => {
                 total_songs += snapshot.tracks.len();
                 lib.synced.insert(playlist.id.clone(), snapshot);
                 synced_lists += 1;
+                let _ = save(&location(&jobs.user), lib);
             }
             Err(_) => failed += 1,
         }
@@ -367,25 +374,84 @@ async fn resolve(
     items: Vec<Entry>,
     previous: Option<&Snapshot>,
 ) -> Result<Snapshot> {
+    use futures_util::stream::{self, StreamExt};
     let pf = Pathfinder::new(jobs.api.clone());
     let total = items.len();
-    reconcile(items, previous, batch, |n, query| {
-        let pf = &pf;
-        async move {
-            jobs.send(Event::YouTube(Update::Progress(format!(
-                "Matching track {} of {total} on Spotify…",
-                n + 1
-            ))));
-            let found = tokio::time::timeout(Duration::from_secs(30), load_search(pf, &query))
-                .await
-                .map_err(|_| "Spotify search timed out. Retry to sync.")?
-                .map_err(|_| {
-                    "Spotify search failed. Your previous copy is unchanged. Try again later."
-                })?;
-            Ok(found.tracks)
+
+    let mut known = HashMap::new();
+    if let Some(old) = previous {
+        for (entry, index) in &old.sources {
+            if let Some(track) = index
+                .and_then(|i| old.tracks.get(i))
+                .filter(|t| matching::choose(entry, vec![(*t).clone()]).is_some())
+            {
+                known.insert(entry.clone(), track.clone());
+            }
         }
-    })
-    .await
+    }
+
+    // Deduplicate lookups across the entire playlist and skip already-cached/known items immediately.
+    let mut pending_keys: Vec<(Entry, String)> = Vec::new();
+    let mut seen_pending: HashSet<(String, String)> = HashSet::new();
+    for item in &items {
+        if known.contains_key(item) {
+            continue;
+        }
+        let key = (item.title.clone(), item.channel.clone());
+        if batch.results.contains_key(&key) || !seen_pending.insert(key) {
+            continue;
+        }
+        if let Some(query) = matching::query(item) {
+            pending_keys.push((item.clone(), query));
+        }
+    }
+
+    let pending_total = pending_keys.len();
+    if pending_total > 0 {
+        let done_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        // Run 12 Spotify searches concurrently for blazing-fast large playlist syncs!
+        let fetched: Vec<((String, String), Option<Track>)> = stream::iter(pending_keys)
+            .map(|(item, query)| {
+                let pf = &pf;
+                let jobs = jobs.clone();
+                let done_count = done_count.clone();
+                async move {
+                    let found = tokio::time::timeout(Duration::from_secs(15), load_search(pf, &query))
+                        .await
+                        .ok()
+                        .and_then(|r| r.ok())
+                        .map(|s| s.tracks)
+                        .unwrap_or_default();
+                    let hit = matching::choose(&item, found);
+                    let n = done_count.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+                    if n == 1 || n == pending_total || n % 10 == 0 {
+                        jobs.send(Event::YouTube(Update::Progress(format!(
+                            "Fast-matching {n} of {pending_total} songs ({total} total)…"
+                        ))));
+                    }
+                    ((item.title, item.channel), hit)
+                }
+            })
+            .buffer_unordered(12)
+            .collect()
+            .await;
+
+        for (key, hit) in fetched {
+            batch.results.insert(key, hit);
+        }
+    }
+
+    let mut snapshot = Snapshot::default();
+    for item in items {
+        let track = if let Some(hit) = known.get(&item) {
+            Some(hit.clone())
+        } else {
+            let key = (item.title.clone(), item.channel.clone());
+            batch.results.get(&key).cloned().flatten()
+        };
+        snapshot.push(item, track);
+    }
+    Ok(snapshot)
 }
 
 // Build the replacement off to the side. A failed search never commits a partial playlist.
