@@ -15,7 +15,7 @@ Echofern is a native Rust desktop music player with a Spotify library, search, q
 | Linux x86-64 | [Debian package](https://github.com/Ryan-Khan/Echofern/releases/download/v0.11.5/echofern_0.11.5_amd64.deb) or [portable archive](https://github.com/Ryan-Khan/Echofern/releases/download/v0.11.5/echofern-linux-x86_64.tar.gz) |
 | Windows x64 | [Portable EXE](https://github.com/Ryan-Khan/Echofern/releases/download/v0.11.5/Echofern-0.11.5-Portable.exe). Windows may warn about an unknown publisher. |
 | macOS Intel and Apple silicon | [Universal ZIP](https://github.com/Ryan-Khan/Echofern/releases/download/v0.11.5/Echofern-0.11.5-macos-universal.zip). Extract and move Echofern to Applications. This ad-hoc signed build lacks Apple notarization. |
-| Android 8+ | [Signed APK 0.11.6](https://github.com/Ryan-Khan/Echofern/releases/download/android-v0.11.7/Echofern-0.11.7-Android.apk) · [Setup and updates](docs/echofern/android/Setup.md) |
+| Android 8+ | [Signed APK 0.11.6](https://github.com/Ryan-Khan/Echofern/releases/download/android-v0.11.8/Echofern-0.11.8-Android.apk) · [Setup and updates](docs/echofern/android/Setup.md) |
 
 ### Android preview
 

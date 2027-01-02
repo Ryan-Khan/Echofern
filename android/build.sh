@@ -19,7 +19,8 @@ if [[ -z "${ECHOFERN_KEYSTORE:-}" ]]; then
     [[ -e "$ECHOFERN_KEYSTORE" ]] || keytool -genkeypair -keystore "$ECHOFERN_KEYSTORE" -alias echofern -storepass:env ECHOFERN_STORE_PASS -dname "CN=Echofern Preview" -keyalg RSA -keysize 2048 -validity 365
     name=Echofern-preview
 else
-    name=Echofern-0.11.6-Android
+    ver=$(sed -n "s/.*versionName '\([^']*\)'.*/\1/p" android/build.gradle | head -1)
+    name="Echofern-${ver}-Android"
 fi
 "$tools/apksigner" sign --ks "$ECHOFERN_KEYSTORE" --ks-pass env:ECHOFERN_STORE_PASS --out "$out/$name.apk" "$apk"
 "$tools/apksigner" verify --verbose --print-certs "$out/$name.apk"

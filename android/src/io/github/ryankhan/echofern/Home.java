@@ -154,6 +154,15 @@ public final class Home extends Activity {
 
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        final Thread.UncaughtExceptionHandler prevHandler = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler((t, e) -> {
+            try {
+                StringWriter sw = new StringWriter();
+                e.printStackTrace(new PrintWriter(sw));
+                getSharedPreferences("crash", MODE_PRIVATE).edit().putString("last", sw.toString()).apply();
+            } catch (Throwable ignored) {}
+            if (prevHandler != null) prevHandler.uncaughtException(t, e);
+        });
         pixel = Typeface.createFromAsset(getAssets(), "Monocraft-Bold.otf");
         bodyFont = Typeface.createFromAsset(getAssets(), "SpotifyMixUI-Regular.ttf");
         bodyMedium = Typeface.createFromAsset(getAssets(), "SpotifyMixUI-Bold.ttf");

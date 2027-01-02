@@ -1,6 +1,6 @@
 # Echofern for Android
 
-Install the [signed Android 0.11.6 APK](https://github.com/Ryan-Khan/Echofern/releases/download/android-v0.11.7/Echofern-0.11.7-Android.apk) over the signed 0.11.5 APK. Keep the existing installation to retain local playlists. Android 8 or newer is required.
+Install the [signed Android 0.11.6 APK](https://github.com/Ryan-Khan/Echofern/releases/download/android-v0.11.8/Echofern-0.11.8-Android.apk) over the signed 0.11.5 APK. Keep the existing installation to retain local playlists. Android 8 or newer is required.
 
 ## Listening
 
