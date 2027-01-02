@@ -10,12 +10,12 @@ Echofern is a native Rust desktop music player with a Spotify library, search, q
 
 ## Choose your download
 
-| System | Echofern 0.11.3 |
+| System | Echofern 0.11.5 |
 | --- | --- |
-| Linux x86-64 | [Debian package](https://github.com/Ryan-Khan/Echofern/releases/download/v0.11.3/echofern_0.11.3_amd64.deb) or [portable archive](https://github.com/Ryan-Khan/Echofern/releases/download/v0.11.3/echofern-linux-x86_64.tar.gz) |
-| Windows x64 | [Portable EXE](https://github.com/Ryan-Khan/Echofern/releases/download/v0.11.3/Echofern-0.11.3-Portable.exe). Windows may warn about an unknown publisher. |
-| macOS Intel and Apple silicon | [Universal ZIP](https://github.com/Ryan-Khan/Echofern/releases/download/v0.11.3/Echofern-0.11.3-macos-universal.zip). Extract and move Echofern to Applications. This ad-hoc signed build lacks Apple notarization. |
-| Android 8+ | [Signed APK preview](https://github.com/Ryan-Khan/Echofern/releases/download/v0.11.3/Echofern-0.11.3-Android.apk). Download future APKs manually. |
+| Linux x86-64 | [Debian package](https://github.com/Ryan-Khan/Echofern/releases/download/v0.11.5/echofern_0.11.5_amd64.deb) or [portable archive](https://github.com/Ryan-Khan/Echofern/releases/download/v0.11.5/echofern-linux-x86_64.tar.gz) |
+| Windows x64 | [Portable EXE](https://github.com/Ryan-Khan/Echofern/releases/download/v0.11.5/Echofern-0.11.5-Portable.exe). Windows may warn about an unknown publisher. |
+| macOS Intel and Apple silicon | [Universal ZIP](https://github.com/Ryan-Khan/Echofern/releases/download/v0.11.5/Echofern-0.11.5-macos-universal.zip). Extract and move Echofern to Applications. This ad-hoc signed build lacks Apple notarization. |
+| Android 8+ | [Signed APK preview](https://github.com/Ryan-Khan/Echofern/releases/download/v0.11.5/Echofern-0.11.5-Android.apk). Download future APKs manually. |
 
 ### Android preview
 
@@ -24,11 +24,17 @@ The Android app plays local music and supports Spotify search and library import
 <details>
 <summary>Windows, macOS and Android screenshots</summary>
 
+The desktop captures use a demo library on Windows and macOS. Android runs in an emulator.
+
 | Windows | macOS |
 | --- | --- |
-| ![Windows player](docs/echofern/windows/studio-home.png) | ![Mac player](docs/echofern/macos/studio-home.png) |
+| ![Windows home](docs/echofern/windows/studio-home.png) | ![macOS home](docs/echofern/macos/studio-home.png) |
+| ![Windows playlist refresh](docs/echofern/windows/youtube-tracks.png) | ![macOS playlist refresh](docs/echofern/macos/youtube-tracks.png) |
+| [Preview songs](docs/echofern/windows/youtube-preview.png) · [Mix playlists](docs/echofern/windows/youtube-mix.png) | [Preview songs](docs/echofern/macos/youtube-preview.png) · [Mix playlists](docs/echofern/macos/youtube-mix.png) |
 
 <img src="docs/echofern/android/Studio-95.png" alt="Android home" width="250"> <img src="docs/echofern/android/Tab-Search.png" alt="Android search" width="250"> <img src="docs/echofern/android/Tab-Library.png" alt="Android library" width="250">
+
+[Now playing](docs/echofern/android/Now-Playing.png) · [Sunset FM](docs/echofern/android/Sunset-FM.png) · [Pine Bay](docs/echofern/android/Pine-Bay.png)
 
 </details>
 
@@ -43,7 +49,7 @@ Both Linux downloads require x86-64 Linux with glibc 2.43 or newer, such as Ubun
 On Ubuntu or Debian, open a terminal in the download directory and run
 
 ```sh
-sudo apt install ./echofern_0.11.3_amd64.deb
+sudo apt install ./echofern_0.11.5_amd64.deb
 echofern
 ```
 
