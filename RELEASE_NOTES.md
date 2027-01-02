@@ -1,7 +1,7 @@
-# Echofern 0.11.2 for Linux
+# Echofern 0.11.3
 
-- Studio 95 keeps the blue glass look by default. The library and player blur the wallpaper while the center pane keeps its grid. Try the optional **Studio 95 sea glass tint** in Settings.
-- When lyrics are missing, **Paste my lyrics** saves your own plain text or timed LRC lyrics on this device.
-- YT Sync uses a single **Continue with Google** button. Existing connections and song sync settings carry over. **New Google sign-ins are unavailable in this build** while we set up the Echofern OAuth client.
+- Desktop YT Sync checks your liked videos and owned playlists for songs. Use **Paste playlist link** for other accessible playlists. Continue with Google uses the built-in desktop client. Google may restrict access to approved test accounts.
+- Playlist reads overlap, video details are batched, and repeated songs share Spotify searches. Refreshes reuse previous matches. If a playlist fails to load, its last successful copy stays in your library.
+- Android preview now reads all pages of Spotify likes and playlist names. Matching pasted titles and public YouTube playlists runs in the background against local music and synced likes.
 
-For Linux x86-64, choose the Debian package or portable archive below. Copies installed at `~/.local/bin/echofern` with automatic updates enabled will download this release at startup or the next six-hour check. Reopen Echofern to run it. Debian packages and other portable installs need a manual update.
+Linux users can choose the x86-64 Debian package or portable archive. Automatic updates at ~/.local/bin/echofern take effect on restart. Other Linux installs and Android APKs need manual updates. Windows includes a portable EXE. The universal Mac app is ad-hoc signed and has not been notarized.
