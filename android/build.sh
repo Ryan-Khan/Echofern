@@ -9,7 +9,7 @@ temp="$PWD/android/build/pack"
 mkdir -p "$out" "$temp"/{res/drawable-nodpi,assets}
 cp assets/logo-256.png "$temp/res/drawable-nodpi/echofern.png"
 cp assets/fonts/Monocraft.otf assets/fonts/Monocraft-Bold.otf assets/fonts/SpotifyMixUI-Regular.ttf assets/fonts/SpotifyMixUI-Bold.ttf licenses/Monocraft-OFL.txt LICENSE "$temp/assets/"
-cp assets/icons/PNG/{Heart,Music,Folder,Play,Pause,SkipForward,SkipBack,Search,Star,Clock,Wave,Home,Trash,Plus,Shuffle,Repeat,Library,Grid,Sliders,Mic,Pin,Queue,MusicQueue,Volume,Devices,Download,Gear,Echofern}.png "$temp/assets/"
+cp assets/icons/PNG/{Heart,Music,Folder,Play,Pause,SkipForward,SkipBack,Search,Star,Clock,Wave,Home,Trash,Plus,Shuffle,Repeat,Library,Grid,Sliders,Mic,Pin,Queue,MusicQueue,Volume,VolumeX,Devices,Download,Gear,Echofern,User,Desktop,Photo,Bell,Copy,Sidebar}.png "$temp/assets/"
 gradle -p android assembleRelease
 apk=android/build/outputs/apk/release/android-release-unsigned.apk
 [[ -f "$apk" ]] || apk=android/build/outputs/apk/release/Echofern-release-unsigned.apk

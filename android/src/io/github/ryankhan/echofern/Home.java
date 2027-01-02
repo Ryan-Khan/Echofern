@@ -34,6 +34,8 @@ public final class Home extends Activity {
     // Filter pills on Home
     private static final String[] HOME_FILTERS = {"All", "Music", "Favorites", "Recent"};
 
+    private final Paint ambientBrush = new Paint();
+    private final Rect ambientRect = new Rect();
     private final Map<String, Bitmap> art = new HashMap<>();
     private final ExecutorService ioPool = Executors.newFixedThreadPool(3);
     private SpotifySync spotify;
@@ -425,14 +427,15 @@ public final class Home extends Activity {
                         c.drawRect(x + k * 3 * u, y - k * u, x + (21 - k * 3) * u, y + (1 - k) * u, brush);
                     }
                 }
-                // Floating pixel ambient glyphs
-                brush.setAlpha(95);
-                String[] glyphs = {"Star", "Heart", "Wave", "Music"};
-                for (int j = 0; j < 6; j++) {
-                    int gx = (j * dp(149) + dp(22)) % Math.max(1, w - dp(24));
-                    int gy = h * (8 + j * 14) / 100;
-                    c.drawBitmap(icon(glyphs[j % glyphs.length]), null,
-                        new Rect(gx, gy, gx + dp(18), gy + dp(18)), brush);
+                // Floating pixel ambient glyphs matching Linux Studio 95 sky
+                brush.setAlpha(145);
+                String[] glyphs = {"Star", "Heart", "Wave", "Music", "Folder", "Desktop", "Photo", "Mic", "Bell", "Queue", "Devices", "Pin"};
+                for (int j = 0; j < 12; j++) {
+                    int sz = dp(j % 3 == 0 ? 24 : 18);
+                    int gx = ((j * dp(113) + dp(18)) % Math.max(1, w - sz - dp(8))) + dp(4);
+                    int gy = ((j * dp(131) + dp(26)) % Math.max(1, h - sz - dp(8))) + dp(4);
+                    ambientRect.set(gx, gy, gx + sz, gy + sz);
+                    c.drawBitmap(icon(glyphs[j % glyphs.length]), null, ambientRect, brush);
                 }
             }
         };
@@ -804,6 +807,12 @@ public final class Home extends Activity {
         });
         themeChip.setContentDescription("Change theme, " + THEMES[theme]);
         head.addView(themeChip, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38)));
+
+        // Pixelated Account button (User.png) matching Linux Studio 95 top-right avatar
+        ImageButton acctBtn = roundControl("User", "Account & Spotify Sync", false, 38, this::showSpotifyDialog);
+        LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(dp(38), dp(38));
+        ap.leftMargin = dp(8);
+        head.addView(acctBtn, ap);
         return head;
     }
 
