@@ -25,13 +25,13 @@ jobs:
         run: |
           sdk="$ANDROID_HOME/platforms/android-35/android.jar"
           mkdir -p .matcher-test
-          javac -cp "$sdk" -d .matcher-test android/src/YtSync.java android/test/MatcherTest.java
+          javac -cp "$sdk" -d .matcher-test android/src/io/github/ryankhan/echofern/YtSync.java android/test/MatcherTest.java
           java -cp ".matcher-test:$sdk" io.github.ryankhan.echofern.MatcherTest
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.11.1'
       - run: bash android/build.sh
-      - run: gradle -p android testReleaseUnitTest
+      - run: gradle -p android testReleaseUnitTest lintRelease
       - run: node android/test/playback.cjs
       - name: Enable emulator acceleration
         run: sudo chown "$USER" /dev/kvm

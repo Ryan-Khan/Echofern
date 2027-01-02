@@ -51,6 +51,6 @@ Run from the repository root with Android SDK 35 installed.
 ```sh
 out=$(mktemp -d)
 sdk="$ANDROID_HOME/platforms/android-35/android.jar"
-javac -cp "$sdk" -d "$out" android/src/YtSync.java docs/performance/SyncProbe.java
+javac -cp "$sdk" -d "$out" android/src/io/github/ryankhan/echofern/YtSync.java docs/performance/SyncProbe.java
 java -Xmx512m -cp "$out:$sdk" io.github.ryankhan.echofern.SyncProbe
 ```
