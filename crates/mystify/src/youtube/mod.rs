@@ -483,10 +483,10 @@ mod tests {
             title: "Glow".into(),
             channel: channel.into(),
         };
-        let mut calls = 0;
+        let calls = std::cell::Cell::new(0);
         let mut batch = SearchBatch::default();
         let mut search = |_, _: String| {
-            calls += 1;
+            calls.set(calls.get() + 1);
             std::future::ready(Ok(vec![Track {
                 uri: "spotify:track:glow".into(),
                 title: "Glow".into(),
@@ -500,6 +500,8 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(a.tracks.len(), 2);
+        // Two tracks-only queries and one Best match lookup for the Guest row.
+        assert_eq!(calls.get(), 3);
         let second = vec![
             entry("c", "Ferns"),
             entry("d", "Guest"),
@@ -511,7 +513,7 @@ mod tests {
             .unwrap();
         assert_eq!(b.tracks.len(), 3);
         assert_eq!(b.missing(), 1);
-        assert_eq!(calls, 2);
+        assert_eq!(calls.get(), 3, "the second list should reuse both lookups");
         let mut retries = 0;
         reconcile(
             vec![entry("d", "Guest")],

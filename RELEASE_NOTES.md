@@ -1,5 +1,6 @@
-# Echofern 0.11.4
+# Echofern 0.11.5
 
+- For unresolved titles, desktop refresh now checks Spotify’s playable Best match first, then the first playable song. Android uses the first playable Spotify track. A mashup or edit may resolve to an original song or another version.
 - Refresh a YouTube playlist to keep saved songs, add new matches and skip repeat recordings. Echofern automatically includes suggested matches.
 - Search your library while Spotify results load. Mix two playlists into a new local playlist.
 - Preview a pasted playlist on desktop. Android can also check saved playlists again and search Spotify for missing songs.

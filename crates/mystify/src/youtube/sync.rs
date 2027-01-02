@@ -18,6 +18,7 @@ fn key(item: &Entry) -> Key {
 pub(super) struct SearchBatch {
     results: HashMap<Key, Option<Track>>,
     failed: HashSet<Key>,
+    unresolved: HashSet<Key>,
     model: recommend::Model,
     index: recommend::Index,
     confirmed: HashMap<String, Track>,
@@ -68,6 +69,7 @@ impl SearchBatch {
                 .or_else(|| snapshot.suggestions.get(&i))
                 .filter(|t| t.is_playable())
             else {
+                self.unresolved.insert(key(item));
                 continue;
             };
             self.index.add(track.clone());
@@ -100,7 +102,7 @@ impl SearchBatch {
         let mut state = ScanState::default();
         let mut visited = HashSet::new();
         let mut pending: VecDeque<(usize, Key, Entry, String)> = VecDeque::new();
-        let mut retried = HashSet::new();
+        let mut regular = std::mem::take(&mut self.unresolved);
         let mut running = FuturesUnordered::new();
         let (mut closed, mut total, mut done) = (false, 0, 0);
         loop {
@@ -108,7 +110,7 @@ impl SearchBatch {
                 let Some((n, k, item, query)) = pending.pop_front() else {
                     break;
                 };
-                let future = search(n, query.clone(), retried.contains(&k));
+                let future = search(n, query.clone(), regular.contains(&k));
                 running.push(async move { (n, k, item, query, future.await) });
             }
             if closed && running.is_empty() {
@@ -162,34 +164,46 @@ impl SearchBatch {
                 }
                 Some((n,k,item,query,result)) = running.next(), if !running.is_empty() => {
                     match result {
-                        Ok(mut tracks) => {
-                            let mut track=matching::choose(&item,tracks.clone());
+                        Ok(tracks) => {
+                            let first = tracks.iter().find(|t| playable_song(t)).cloned();
+                            let mut track = if regular.contains(&k) {
+                                // The Search button uses this same query. Respect Spotify's
+                                // order even for edits, mashups and incomplete credits.
+                                first
+                            } else {
+                                matching::choose(&item, tracks.clone())
+                            };
+                            if track.is_none() && regular.insert(k.clone()) {
+                                if let Some(hit) = self.model.rank(&item,&tracks).map(|r| r.0)
+                                    .or_else(|| matching::catalog_fallback(&item,&tracks))
+                                    .or_else(|| tracks.into_iter().find(playable_song)) {
+                                    self.suggestions.insert(k.clone(),hit);
+                                }
+                                pending.push_back((n,k,item,query));
+                                continue;
+                            }
                             if track.is_none() {
-                                let fallback=matching::catalog_fallback(&item,&tracks);
-                                if let Some(local)=self.suggestions.get(&k){tracks.push(local.clone());}
-                                if let Some((t,certain))=self.model.rank(&item,&tracks) {
-                                    if certain {track=Some(t);}
-                                    else {self.suggestions.insert(k.clone(),t);}
-                                } else if let Some(hit)=fallback {
-                                    self.suggestions.entry(k.clone()).or_insert(hit);
+                                if let Some(short) = matching::alternate(&item,&query) {
+                                    if short != query && matching::query(&item).as_ref() == Some(&query) {
+                                        pending.push_back((n,k,item,short));
+                                        continue;
+                                    }
                                 }
+                                track = self.suggestions.remove(&k);
+                            } else {
+                                self.suggestions.remove(&k);
                             }
-                            // The ordinary search page often ranks the original higher than
-                            // the tracks-only endpoint. Retry misses once, then accept the
-                            // best playable suggestion without requiring a click per row.
-                            if track.is_none() && !retried.contains(&k) {
-                                let shorter=matching::alternate(&item,&query);
-                                if shorter.is_some() || !self.suggestions.contains_key(&k) {
-                                    retried.insert(k.clone());
-                                    pending.push_back((n,k,item,shorter.unwrap_or(query)));
-                                    continue;
-                                }
-                            }
-                            track=track.or(self.suggestions.remove(&k));
                             self.hits += usize::from(track.is_some());
                             self.results.insert(k, track);
                         }
-                        Err(_) => { self.failed.insert(k); }
+                        Err(_) => {
+                            if let Some(t) = self.suggestions.remove(&k) {
+                                self.results.insert(k,Some(t));
+                                self.hits+=1;
+                            } else {
+                                self.failed.insert(k);
+                            }
+                        }
                     }
                     done += 1;
                     if self.hits == 1 || done == 1 || done == total || done % 5 == 0 {
@@ -276,6 +290,25 @@ fn category_batches<'a>(
     missing.chunks(50).map(|c| c.to_vec()).collect()
 }
 
+fn playable_song(t: &Track) -> bool {
+    t.is_playable()
+        && t.uri
+            .strip_prefix("spotify:track:")
+            .is_some_and(|id| !id.is_empty())
+}
+
+// Spotify omits Best match from the Songs list on some searches.
+fn first_song(page: mystify_core::catalog::SearchData) -> Vec<Track> {
+    use mystify_core::catalog::TopResult;
+    let best = match page.top {
+        Some(TopResult::Track(t)) if playable_song(&t) => Some(t),
+        _ => None,
+    };
+    best.or_else(|| page.tracks.into_iter().find(playable_song))
+        .into_iter()
+        .collect()
+}
+
 struct Search<'a> {
     pf: &'a Pathfinder,
     desktop: std::sync::atomic::AtomicBool,
@@ -330,7 +363,7 @@ impl Search<'_> {
             return Err("Spotify is busy. Retry later.");
         }
         match tokio::time::timeout(timeout, load_search(self.pf, &query)).await {
-            Ok(Ok(page)) => Ok(page.tracks),
+            Ok(Ok(page)) => Ok(first_song(page)),
             Ok(Err(SpotifyError::Status { status: 429, .. })) => {
                 self.throttled.store(true, Relaxed);
                 Err("Spotify is busy. Retry later.")
@@ -749,7 +782,7 @@ mod tests {
         })
         .await
         .unwrap();
-        assert_eq!(calls.len(), 2);
+        assert_eq!(calls, ["orchard 7 ferns", "orchard 7 ferns", "orchard 7"]);
         assert_eq!(result.tracks.len(), 1);
     }
 
@@ -1054,5 +1087,56 @@ mod tests {
             .await;
         assert_eq!(modes, [false, true]);
         assert_eq!(batch.hits, 1);
+    }
+
+    #[tokio::test]
+    async fn saved_miss_uses_best_match_before_remake_and_skips_repeat_search() {
+        use mystify_core::catalog::{SearchData, TopResult};
+        let mut item = entry(0);
+        item.title = "Hasan Raheem - Wishes ft Talwiinder | Prod by Umair".into();
+        item.channel = "Hasan Raheem".into();
+        let mut original = track(1);
+        original.title = "Wishes".into();
+        original.artist_names = "Talwiinder & Hasan Raheem".into();
+        let mut old = Snapshot::default();
+        old.push(item.clone(), None);
+        let mut batch = SearchBatch::default();
+        let result = reconcile(vec![item.clone()], Some(&old), &mut batch, |_, q| {
+            assert_eq!(q, "hasan raheem wishes talwiinder");
+            let page = SearchData {
+                top: Some(TopResult::Track(original.clone())),
+                tracks: vec![track(2)],
+                ..Default::default()
+            };
+            async move { Ok(first_song(page)) }
+        })
+        .await
+        .unwrap();
+        assert_eq!(result.tracks[0].uri, original.uri);
+        let next = reconcile(
+            vec![item],
+            Some(&result),
+            &mut SearchBatch::default(),
+            |_, _| async { panic!("already saved") },
+        )
+        .await
+        .unwrap();
+        assert_eq!(next.tracks.len(), 1);
+    }
+
+    #[test]
+    fn first_song_skips_unplayable_best_match_and_non_songs() {
+        use mystify_core::catalog::{SearchData, TopResult};
+        let mut unavailable = track(1);
+        unavailable.playable = false;
+        let mut episode = track(2);
+        episode.uri = "spotify:episode:2".into();
+        let page = SearchData {
+            top: Some(TopResult::Track(unavailable)),
+            tracks: vec![episode, track(3), track(4)],
+            ..Default::default()
+        };
+        assert_eq!(first_song(page)[0].uri, track(3).uri);
+        assert!(first_song(SearchData::default()).is_empty());
     }
 }

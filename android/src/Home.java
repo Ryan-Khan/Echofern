@@ -1749,12 +1749,13 @@ public final class Home extends Activity {
                         if (r.match != null && !r.match.isLocal) pool.add(r.match);
                         if (r.match != null && saved.id.equals(id)) existing.add(r.entry.id);
                     }
+                Map<String,YtSync.Candidate> firstSongs = new ConcurrentHashMap<>();
                 if (spotify.isConnected()) {
                     List<YtSync.Entry> missing = new ArrayList<>();
                     for (YtSync.Entry e : entries) if (!existing.contains(e.id)) missing.add(e);
-                    if (!missing.isEmpty()) findMissing(missing, pool);
+                    if (!missing.isEmpty()) findMissing(missing, pool, firstSongs);
                 }
-                YtSync.Snapshot snap = ytSync.syncEntries(id, name, entries, pool);
+                YtSync.Snapshot snap = ytSync.syncEntries(id, name, entries, pool, firstSongs);
                 String msg = snap == null ? ytSync.lastMessage
                     : snap.matchedCount() + " matched, " + snap.missingCount() + " missing";
                 handler.post(() -> {
@@ -1771,7 +1772,8 @@ public final class Home extends Activity {
 
     // Only send unresolved queries. Stop new lookups on an API error, and
     // retain the local results when offline or rate limited.
-    private void findMissing(List<YtSync.Entry> entries, List<YtSync.Candidate> pool) {
+    private void findMissing(List<YtSync.Entry> entries, List<YtSync.Candidate> pool,
+                             Map<String,YtSync.Candidate> firstSongs) {
         Set<String> unique = new LinkedHashSet<>();
         for (YtSync.MatchedRow r : YtSync.learnMatches(entries, pool, ytSync.snapshots)) {
             if (r.match == null) {
@@ -1783,8 +1785,6 @@ public final class Home extends Activity {
         ConcurrentLinkedQueue<String> queries = new ConcurrentLinkedQueue<>(unique);
         ExecutorService workers = Executors.newFixedThreadPool(3);
         List<Future<?>> jobs = new ArrayList<>();
-        Set<String> known = new HashSet<>();
-        for (YtSync.Candidate t : pool) known.add(t.id);
         try {
             for (int i=0; i<3; i++) jobs.add(workers.submit(() -> {
                 String q;
@@ -1792,10 +1792,10 @@ public final class Home extends Activity {
                         && (q = queries.poll()) != null) {
                     try {
                         List<SpotifySync.TrackItem> songs = spotify.searchCatalog(q);
-                        synchronized (pool) {
-                            for (SpotifySync.TrackItem t : songs)
-                                if (t.uri.startsWith("spotify:track:") && known.add(t.uri))
-                                    pool.add(new YtSync.Candidate(t.uri, t.title, t.artist, t.coverUrl, false, true));
+                        for (SpotifySync.TrackItem t : songs) {
+                            if (t.uri == null || !t.uri.startsWith("spotify:track:") || t.uri.length() <= 14) continue;
+                            firstSongs.put(q, new YtSync.Candidate(t.uri, t.title, t.artist, t.coverUrl, false, true));
+                            break;
                         }
                     } catch (Exception unavailable) { queries.clear(); break; }
                 }

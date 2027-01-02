@@ -116,7 +116,7 @@ Open the microphone on the player to see available lyrics. Coverage varies by re
 
 **Auto-sync** runs every 15 minutes while the desktop app is open. Up to four playlist reads and six Spotify searches can run concurrently. Echofern reuses saved matches, checks categories in batches of 50 and caches category data for seven days. Google playlists and pasted links use the same matching code. Reconnect only to switch accounts.
 
-The on-device matcher compares title spelling, credits and versions. It can use previous confirmations to rank candidates. Unresolved searches can retry using a shorter title or regular Spotify search. Echofern automatically adds the best playable suggestion, which can sometimes be a different recording or the original song for a fan edit. Review unmatched rows to search manually. Duplicate detection uses Spotify IDs and normalized title and artist metadata, with a duration check on desktop.
+The on-device matcher compares title spelling, credits and versions. It can use previous confirmations to rank candidates. For an unresolved song, desktop refresh runs the same query as **Search** and automatically adds the playable **Best match** track or the first playable entry under **Songs**. It tries a shorter title if needed. Android takes the first playable track from its Spotify search. For fan edits or mashups, Spotify may return a different recording or one of the original songs. Review unmatched rows to search manually. Duplicate detection uses Spotify IDs and normalized title and artist metadata, with a duration check on desktop.
 
 **Mix two playlists** interleaves tracks into a separate local playlist. Open a Spotify playlist first to make its cached tracks available on desktop. Mixes are snapshots.
 

@@ -509,7 +509,21 @@ final class YtSync {
         return result;
     }
 
-    synchronized Snapshot syncEntries(String id, String name, List<Entry> entries, List<Candidate> pool) {
+    // Keep Spotify search order scoped to its own query, including when
+    // concurrent lookups finish out of order or share the same first song.
+    static void applyFirstSongs(List<MatchedRow> rows, Map<String,Candidate> firstSongs) {
+        for (int i = 0; i < rows.size(); i++) {
+            MatchedRow row = rows.get(i);
+            if (row.match != null) continue;
+            String q = buildQuery(row.entry);
+            Candidate first = q == null ? null : firstSongs.get(q);
+            if (first != null && first.playable && first.id.startsWith("spotify:track:"))
+                rows.set(i, new MatchedRow(row.entry, first, 0));
+        }
+    }
+
+    synchronized Snapshot syncEntries(String id, String name, List<Entry> entries, List<Candidate> pool,
+                                      Map<String,Candidate> firstSongs) {
         List<Entry> musicOnly = filterMusicOnly(entries);
         if (musicOnly.isEmpty()) {
             lastMessage = "No song titles found in " + name;
@@ -518,7 +532,9 @@ final class YtSync {
         Snapshot snap = new Snapshot(id, name, System.currentTimeMillis());
         List<MatchedRow> saved = Collections.emptyList();
         for (Snapshot old : snapshots) if (id.equals(old.id)) saved = old.rows;
-        snap.rows.addAll(mergeRows(saved, learnMatches(musicOnly, pool, snapshots)));
+        List<MatchedRow> rows = learnMatches(musicOnly, pool, snapshots);
+        applyFirstSongs(rows, firstSongs);
+        snap.rows.addAll(mergeRows(saved, rows));
         snapshots.removeIf(s -> s.id.equals(id));
         snapshots.add(0, snap);
         int skippedJunk = entries.size() - musicOnly.size();

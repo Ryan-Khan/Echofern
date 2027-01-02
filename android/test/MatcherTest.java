@@ -72,6 +72,17 @@ public final class MatcherTest {
         Entry edit = new Entry("fan","Iris - A Signal1 (after dark edit)","Label");
         if (matchEntries(Arrays.asList(edit),songs).get(0).match != songs.get(1))
             throw new AssertionError("edit fallback");
+        Entry mashup = new Entry("mix","Two Tracks x A Third (Mashup)","Label");
+        Candidate firstSong = new Candidate("spotify:track:abc","Two Tracks","Artist","",false,true);
+        List<MatchedRow> retry = Arrays.asList(new MatchedRow(mashup,null,0),
+            new MatchedRow(entries.get(4),null,0), results.get(0));
+        Map<String,Candidate> byQuery = new HashMap<>();
+        byQuery.put(buildQuery(mashup), firstSong);
+        byQuery.put(buildQuery(results.get(0).entry), firstSong);
+        applyFirstSongs(retry,byQuery);
+        if (retry.get(0).match != firstSong || retry.get(1).match != null ||
+                retry.get(2).match != results.get(0).match || mergeRows(retry,retry).size()!=3)
+            throw new AssertionError("first playable song per query");
         System.out.println(results.size() + " rows passed");
     }
 }
