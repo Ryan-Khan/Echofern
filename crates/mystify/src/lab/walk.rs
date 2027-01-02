@@ -1952,6 +1952,7 @@ async fn equalizer() {
     let band = |w: &Walk, hz: u32| w.node(&format!("{hz} Hz equalizer")).expect("a band").rect;
     let mut w = Walk::new(NORMAL).await;
     play_sound(&mut w, "water").await;
+    w.desk().v.settings_tab = settings::SettingsTab::Audio;
     w.desk().v.unfolded.insert("equalizer");
     w.go(Route::Settings).await;
     w.scroll_to("Equalizer", 60.).await;
@@ -2066,6 +2067,7 @@ async fn equalizer_in_small_windows() {
     let extra = &mut w.desk().extra;
     (extra.eq_enabled, extra.eq_preamp, extra.eq_gains) = (true, Some(-3.5), [4.5, -2.5, 0., 1.5, -6., 6.]);
     (extra.eq_preset, extra.eq_effect) = (EQ_CUSTOM, 2);
+    w.desk().v.settings_tab = settings::SettingsTab::Audio;
     w.desk().v.unfolded.insert("equalizer");
     w.go(Route::Settings).await;
     w.scroll_to("Equalizer", 60.).await;
@@ -2077,6 +2079,7 @@ async fn equalizer_in_small_windows() {
         (extra.eq_enabled, extra.eq_pro, extra.eq_preamp, extra.eq_gains) = (true, true, Some(-3.5), [4.5, -2.5, 0., 1.5, -5.5, 6.]);
         (extra.eq_detail, extra.eq_preset, extra.eq_effect) = ([-1.5, 3.5, -4.5, 2.5, -3.5, 5.5], EQ_CUSTOM, 2);
         w.desk().v.pane = Pane::Queue;
+        w.desk().v.settings_tab = settings::SettingsTab::Audio;
         w.desk().v.unfolded.insert("equalizer");
         w.go(Route::Settings).await;
         w.scroll_to("Equalizer", 60.).await;
@@ -2784,6 +2787,7 @@ async fn readme_pictures() {
                 w.desk().v.pane = Pane::Lyrics;
             }
             "equalizer" => {
+                w.desk().v.settings_tab = settings::SettingsTab::Audio;
                 w.desk().v.unfolded.insert("equalizer");
                 w.go(Route::Settings).await;
                 w.scroll_to("Equalizer", 110.).await;
