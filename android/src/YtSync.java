@@ -307,26 +307,61 @@ final class YtSync {
         return null;
     }
 
-    // Fetch playlist items from YouTube Data API v3 (when API key is provided)
-    static List<Entry> fetchPlaylistItems(String playlistId, String apiKey) throws Exception {
+    interface Pages { JSONObject read(String path) throws Exception; }
+
+    static Pages youtube(String token, String apiKey) {
+        return path -> {
+            String url = "https://www.googleapis.com/youtube/v3/" + path;
+            if (token == null) url += "&key=" + URLEncoder.encode(apiKey,"UTF-8");
+            HttpURLConnection con = (HttpURLConnection) new URL(url).openConnection();
+            try {
+                con.setInstanceFollowRedirects(false);
+                con.setConnectTimeout(10000);
+                con.setReadTimeout(12000);
+                if (token != null) con.setRequestProperty("Authorization","Bearer " + token);
+                int code = con.getResponseCode();
+                if (code != 200) throw new IOException("YouTube API HTTP " + code);
+                return new JSONObject(readAll(con.getInputStream()));
+            } finally { con.disconnect(); }
+        };
+    }
+
+    static Map<String,String> accountLists(Pages api) throws Exception {
+        Map<String,String> names = new LinkedHashMap<>();
+        String path = "playlists?mine=true&part=snippet&maxResults=50&fields=nextPageToken,items(id,snippet/title)";
+        Set<String> seen = new HashSet<>();
+        String page = "";
+        do {
+            if (!seen.add(page)) throw new IOException("Repeated playlist page");
+            JSONObject root = api.read(path + page);
+            JSONArray arr = root.getJSONArray("items");
+            for (int i=0; i<arr.length(); i++) {
+                JSONObject row = arr.getJSONObject(i);
+                names.put(row.getString("id"), row.getJSONObject("snippet").getString("title"));
+            }
+            String next = root.optString("nextPageToken","");
+            page = next.isEmpty() ? "" : "&pageToken=" + URLEncoder.encode(next,"UTF-8");
+        } while (!page.isEmpty());
+        JSONObject channels = api.read("channels?mine=true&part=contentDetails&fields=items(contentDetails/relatedPlaylists/likes)");
+        JSONArray channelsList = channels.getJSONArray("items");
+        for (int i=0; i<channelsList.length(); i++) {
+            String likes = channelsList.getJSONObject(i).getJSONObject("contentDetails")
+                .getJSONObject("relatedPlaylists").optString("likes","");
+            if (!likes.isEmpty()) names.put(likes,"Liked Music");
+        }
+        return names;
+    }
+
+    static List<Entry> fetchPlaylistItems(String playlistId, Pages api) throws Exception {
         List<Entry> items = new ArrayList<>();
         Set<String> seenTokens = new HashSet<>();
         String pageToken = "";
         while (true) {
-            StringBuilder urlStr = new StringBuilder("https://www.googleapis.com/youtube/v3/playlistItems")
-                .append("?part=snippet&maxResults=50&playlistId=").append(URLEncoder.encode(playlistId, "UTF-8"))
-                .append("&fields=nextPageToken,items(snippet(title,videoOwnerChannelTitle,channelTitle,resourceId/videoId))")
-                .append("&key=").append(URLEncoder.encode(apiKey, "UTF-8"));
-            if (!pageToken.isEmpty()) urlStr.append("&pageToken=").append(URLEncoder.encode(pageToken, "UTF-8"));
-            HttpURLConnection con = (HttpURLConnection) new URL(urlStr.toString()).openConnection();
-            con.setConnectTimeout(10000);
-            con.setReadTimeout(12000);
-            int code = con.getResponseCode();
-            InputStream is = code >= 200 && code < 300 ? con.getInputStream() : con.getErrorStream();
-            String body = readAll(is);
-            con.disconnect();
-            if (code < 200 || code >= 300) throw new IOException("YouTube API HTTP " + code);
-            JSONObject root = new JSONObject(body);
+            String path = "playlistItems?part=snippet&maxResults=50&playlistId="
+                + URLEncoder.encode(playlistId, "UTF-8")
+                + "&fields=nextPageToken,items(snippet(title,videoOwnerChannelTitle,channelTitle,resourceId/videoId))";
+            if (!pageToken.isEmpty()) path += "&pageToken=" + URLEncoder.encode(pageToken,"UTF-8");
+            JSONObject root = api.read(path);
             JSONArray arr = root.optJSONArray("items");
             if (arr != null) {
                 for (int i = 0; i < arr.length(); i++) {
@@ -343,6 +378,21 @@ final class YtSync {
             if (pageToken.isEmpty()) break;
             if (!seenTokens.add(pageToken)) throw new IOException("Repeated YouTube continuation");
         }
+        // Check up to 50 videos per call so news, podcasts and private videos
+        // never turn into unrelated catalog songs via the first-result fallback.
+        Set<String> songs = new HashSet<>();
+        for (int i=0; i<items.size(); i+=50) {
+            List<String> ids = new ArrayList<>();
+            for (Entry e : items.subList(i,Math.min(i+50,items.size()))) ids.add(e.id);
+            JSONArray videos = api.read("videos?part=snippet&fields=items(id,snippet/categoryId)&id="
+                + URLEncoder.encode(String.join(",",ids),"UTF-8")).getJSONArray("items");
+            for (int n=0; n<videos.length(); n++) {
+                JSONObject video = videos.getJSONObject(n);
+                if ("10".equals(video.getJSONObject("snippet").optString("categoryId")))
+                    songs.add(video.getString("id"));
+            }
+        }
+        items.removeIf(e -> !songs.contains(e.id));
         return items;
     }
 

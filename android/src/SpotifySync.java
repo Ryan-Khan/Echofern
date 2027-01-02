@@ -18,7 +18,7 @@ import java.util.*;
  */
 final class SpotifySync {
     static final String REDIRECT_URI = "echofern://callback";
-    static final String SCOPES = "user-read-private user-library-read playlist-read-private playlist-read-collaborative";
+    static final String SCOPES = "streaming user-read-email user-read-playback-state user-modify-playback-state user-read-private user-library-read playlist-read-private playlist-read-collaborative";
 
     static final class TrackItem {
         final String uri;
@@ -77,9 +77,9 @@ final class SpotifySync {
     String getClientId() { return prefs.getString("client_id", ""); }
     void setClientId(String id) { prefs.edit().putString("client_id", id == null ? "" : id.trim()).apply(); }
 
-    void disconnect() {
+    synchronized void disconnect() {
         prefs.edit()
-            .remove("access_token")
+            .remove("access_token").remove("scopes")
             .remove("refresh_token")
             .remove("expires_at")
             .remove("display_name")
@@ -115,18 +115,19 @@ final class SpotifySync {
     }
 
     // Exchange authorization code for tokens (runs on background thread)
-    boolean handleCallback(Uri callback) throws Exception {
-        if (callback == null || !"echofern".equals(callback.getScheme())) return false;
+    synchronized boolean handleCallback(Uri callback) throws Exception {
+        if (callback == null || !"callback".equals(callback.getHost()) || !"echofern".equals(callback.getScheme())) return false;
         String err = callback.getQueryParameter("error");
         if (err != null) throw new IOException("Spotify sign-in cancelled: " + err);
         String code = callback.getQueryParameter("code");
         String state = callback.getQueryParameter("state");
         String expectedState = prefs.getString("state", "");
         if (code == null || code.isEmpty()) return false;
-        if (!expectedState.isEmpty() && !expectedState.equals(state)) {
+        if (expectedState.isEmpty() || !expectedState.equals(state)) {
             throw new IOException("OAuth state mismatch");
         }
         String verifier = prefs.getString("verifier", "");
+        if (verifier.isEmpty()) throw new IOException("Missing sign-in verifier");
         String clientId = getClientId();
         String form = "grant_type=authorization_code"
             + "&code=" + enc(code)
@@ -134,6 +135,7 @@ final class SpotifySync {
             + "&client_id=" + enc(clientId)
             + "&code_verifier=" + enc(verifier);
         tokenRequest(form);
+        prefs.edit().remove("verifier").remove("state").apply();
         return true;
     }
 
@@ -167,6 +169,8 @@ final class SpotifySync {
         if (code < 200 || code >= 300) throw new IOException("Spotify token error HTTP " + code);
         JSONObject j = new JSONObject(body);
         SharedPreferences.Editor ed = prefs.edit();
+        if (j.has("scope")) ed.putString("scopes", j.getString("scope"));
+        else if (form.startsWith("grant_type=authorization_code")) ed.putString("scopes", SCOPES);
         ed.putString("access_token", j.getString("access_token"));
         if (j.has("refresh_token")) ed.putString("refresh_token", j.getString("refresh_token"));
         long expiresIn = j.optLong("expires_in", 3600);
@@ -279,7 +283,43 @@ final class SpotifySync {
         }
     }
 
-    private TrackItem parseTrack(JSONObject t) {
+    boolean canControl() {
+        List<String> permissions = Arrays.asList(prefs.getString("scopes","").split(" "));
+        return isConnected() && permissions.containsAll(Arrays.asList(
+            "streaming", "user-read-playback-state", "user-modify-playback-state"));
+    }
+
+    String playbackToken() throws Exception {
+        refreshTokenIfNeeded();
+        if (!canControl()) throw new IOException("Reconnect Spotify for playback.");
+        return prefs.getString("access_token", "");
+    }
+
+    JSONObject control(String method, String path, JSONObject payload) throws Exception {
+        HttpURLConnection con = (HttpURLConnection)new URL("https://api.spotify.com/v1/me/player" + path).openConnection();
+        try {
+            con.setConnectTimeout(8000);
+            con.setReadTimeout(10000);
+            con.setInstanceFollowRedirects(false);
+            con.setRequestMethod(method);
+            con.setRequestProperty("Authorization", "Bearer " + playbackToken());
+            if (payload != null) {
+                con.setDoOutput(true);
+                con.setRequestProperty("Content-Type","application/json");
+                try (OutputStream os = con.getOutputStream()) {
+                    os.write(payload.toString().getBytes(StandardCharsets.UTF_8));
+                }
+            }
+            int status = con.getResponseCode();
+            if (status == 403) throw new IOException("Spotify Premium and playback permission are required.");
+            if (status == 404) throw new IOException("Open Spotify on a device and start playback there first.");
+            if (status == 429) throw new IOException("Spotify is rate limiting playback. Try again later.");
+            if (status < 200 || status >= 300) throw new IOException("Spotify player error " + status);
+            return status == 200 && "GET".equals(method) ? new JSONObject(readAll(con.getInputStream())) : null;
+        } finally { con.disconnect(); }
+    }
+
+    TrackItem parseTrack(JSONObject t) {
         String uri = t.optString("uri", "");
         String title = t.optString("name", "Unknown");
         long dur = t.optLong("duration_ms", 0);

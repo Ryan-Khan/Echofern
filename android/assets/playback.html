@@ -1,0 +1,27 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://sdk.scdn.co; frame-src https://sdk.scdn.co https://*.spotify.com; connect-src https://*.spotify.com wss://*.spotify.com https://*.scdn.co; media-src blob: https://*.scdn.co">
+<script>
+"use strict";
+const bridge = {
+  device: "", error: "", tokens: [],
+  status() { return [this.device, this.error, this.tokens.length > 0]; },
+  supply(value) { this.tokens.splice(0).forEach(callback => callback(value)); }
+};
+window.onSpotifyWebPlaybackSDKReady = () => {
+  const player = new Spotify.Player({
+    name: "Echofern Android",
+    volume: 0.7,
+    getOAuthToken: callback => bridge.tokens.push(callback)
+  });
+  player.addListener("ready", event => { bridge.device = event.device_id; });
+  player.addListener("not_ready", () => { bridge.error = "offline"; });
+  for (const event of ["initialization_error", "authentication_error", "account_error", "playback_error", "autoplay_failed"]) {
+    player.addListener(event, () => { bridge.error = event; });
+  }
+  window.addEventListener("pagehide", () => player.disconnect());
+  player.connect().then(ok => { if (!ok) bridge.error = "unavailable"; })
+    .catch(() => { bridge.error = "unavailable"; });
+};
+</script>
+<script src="https://sdk.scdn.co/spotify-player.js" onerror="bridge.error='network'"></script>

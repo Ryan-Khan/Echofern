@@ -5,3 +5,6 @@
 client_secret*.json
 credentials.json
 *.pem
+/android/.gradle/
+/android/build/
+/android/local.properties
