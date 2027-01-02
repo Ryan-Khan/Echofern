@@ -19,7 +19,7 @@ Echofern is a native Rust desktop music player with a Spotify library, search, q
 
 ### Android preview
 
-The Android app plays local music and supports Spotify search and library import with a Spotify client ID and the redirect URI `echofern://callback`. It reads all available pages of liked songs and playlist names. Paste song titles as `Artist - Title` or `Title | Channel` to match against local files and synced likes. Importing a public YouTube playlist by link requires a YouTube Data API key. Google account sync and the desktop streaming player are desktop features.
+The Android app plays local music and supports Spotify search and library import with a Spotify client ID and the redirect URI `echofern://callback`. It reads all available pages of liked songs and playlist names. Paste song titles as `Artist - Title` or `Title | Channel` to match against local files and synced likes. A connected Spotify account also checks the catalog for missing songs. Open a YouTube list in Library to refresh it. For pasted titles this rechecks the saved titles. For playlist links it reads YouTube again. Importing a public YouTube playlist by link requires a YouTube Data API key. Google account sync and the desktop streaming player are desktop features.
 
 <details>
 <summary>Windows, macOS and Android screenshots</summary>
@@ -34,7 +34,7 @@ The Android app plays local music and supports Spotify search and library import
 
 ## Start listening on desktop
 
-Use **Ctrl+K** or the top search bar to search Spotify across songs, artists and albums. **Play results** starts at the first playable song and queues the search results. Choose **Tracks** for a longer list. The library magnifier filters only saved items. Catalog availability and playback depend on Spotify account access and region.
+Use **Ctrl+K** or the top search bar to search Spotify across songs, artists and albums. **Play results** starts at the first playable song and queues the search results. Choose **Tracks** for a longer list. Use **Library Search** in the sidebar to filter saved items. While Spotify searches the catalog, Echofern can show matching songs from your local cache. Catalog availability and playback depend on Spotify account access and region.
 
 ### Linux installation
 
@@ -106,12 +106,23 @@ Open the microphone on the player to see available lyrics. Coverage varies by re
 ![Song sync dialog](https://raw.githubusercontent.com/Ryan-Khan/Echofern/main/docs/echofern/youtube-connect.png)
 
 1. Sign in to Spotify on desktop. Open **YT Sync → Continue with Google** and grant read-only access in your browser. Keep the app open for the browser to return to Echofern. The release includes a desktop OAuth client. Google may limit access to approved accounts while the project is in testing. For custom builds, see the [publisher guide](docs/google.md).
-2. Choose **Sync now** to check Liked Music and playlists you own. Matched songs appear in your library. You can keep listening while the corner indicator tracks progress.
-3. For a playlist saved from another channel, copy its YouTube link and choose **Paste playlist link**. Echofern remembers accessible linked lists for future checks. Private or generated mixes may be unavailable.
+2. Choose **Refresh all** to check Liked Music and playlists you own. Open a playlist in Library or choose **View all songs**. You can keep listening while matches appear.
+3. For another channel’s playlist, paste a YouTube link, choose **Find songs**, then **Add to library**. Echofern remembers the link. Private or generated mixes may be unavailable.
+4. Choose **Refresh** on a playlist to read it again. Echofern keeps existing songs in order, retries missing entries, then adds new matches once. When a YouTube Mix rotates or a song disappears from YouTube, saved matches stay in the local copy. **Remove copy** clears the local playlist.
 
-**Auto-sync** checks every 15 minutes while Echofern is open. A refresh reads up to four playlists concurrently, checks video categories in batches of 50 and reuses category data for seven days. Up to six Spotify searches run at once. A shared song title and channel need only one lookup per pass across playlists. Echofern preserves the order of matched songs and duplicates, reuses good matches and retries missing tracks on later checks. This can pick up a later Spotify release for a song already in your lists. Network failures leave the affected list’s last successful copy in place.
+| Preview the songs | Refresh a saved playlist |
+| --- | --- |
+| ![Automatic matching](docs/echofern/youtube-preview.png) | ![Playlist controls](docs/echofern/youtube-tracks.png) |
 
-Use **Sync** to refresh an individual list or **Remove copy** to clear its local matches. Use **Reconnect** to switch accounts.
+**Auto-sync** runs every 15 minutes while the desktop app is open. Up to four playlist reads and six Spotify searches can run concurrently. Echofern reuses saved matches, checks categories in batches of 50 and caches category data for seven days. Google playlists and pasted links use the same matching code. Reconnect only to switch accounts.
+
+The on-device matcher compares title spelling, credits and versions. It can use previous confirmations to rank candidates. Unresolved searches can retry using a shorter title or regular Spotify search. Echofern automatically adds the best playable suggestion, which can sometimes be a different recording or the original song for a fan edit. Review unmatched rows to search manually. Duplicate detection uses Spotify IDs and normalized title and artist metadata, with a duration check on desktop.
+
+**Mix two playlists** interleaves tracks into a separate local playlist. Open a Spotify playlist first to make its cached tracks available on desktop. Mixes are snapshots.
+
+| YouTube playlists | Mix two playlists |
+| --- | --- |
+| ![Playlist links](docs/echofern/youtube-links.png) | ![Playlist mixer](docs/echofern/youtube-mix.png) |
 
 ## What gets shared and stored
 

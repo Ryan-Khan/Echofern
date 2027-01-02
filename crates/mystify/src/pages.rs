@@ -410,6 +410,11 @@ impl Desk {
     }
     /// What a route shows before its page is there: the reason it failed, or its outline.
     fn pending(&mut self, ui: &mut Ui, route: &Route) {
+        if let Route::Search(q) = route {
+            if !q.is_empty() && self.v.search_filter <= 1 && !self.v.rendering_old {
+                self.quick_songs(ui, q);
+            }
+        }
         if let Some(why) = self.errors.get(route).copied() {
             lower(ui);
             if state(ui, Icon::Wifi, tr("Couldn’t open this page"), why, Some((tr("Try again"), Icon::Repeat))) {
@@ -417,6 +422,41 @@ impl Desk {
             }
         } else {
             lower(ui);
+        }
+    }
+
+    // Search loaded songs concurrently with the full catalog request. A new
+    // query drops the old receiver, so late results never replace a newer page.
+    fn quick_songs(&mut self, ui: &mut Ui, query: &str) {
+        if self.v.instant_songs.as_ref().is_none_or(|(old, _, _)| old != query) {
+            let pages: Vec<_> = self.pages.values().filter(|p| matches!(p.as_ref(),
+                Page::List(_) | Page::Files(_) | Page::Search(_) | Page::Album(_))).cloned().collect();
+            let synced = self.youtube.all_songs();
+            let (tx, rx) = std::sync::mpsc::channel();
+            let q = query.to_lowercase();
+            tokio::task::spawn_blocking(move || {
+                let songs = pages.iter().flat_map(|p| match p.as_ref() {
+                    Page::List(l) => l.tracks.iter(),
+                    Page::Files(t) => t.iter(),
+                    Page::Search(s) => s.tracks.iter(),
+                    Page::Album(a) => a.tracks.iter(),
+                    _ => unreachable!(),
+                });
+                let _ = tx.send(quick_hits(&q, synced.iter().chain(songs)));
+            });
+            self.v.instant_songs = Some((query.into(), rx, Arc::default()));
+        }
+        let (_, rx, songs) = self.v.instant_songs.as_mut().unwrap();
+        match rx.try_recv() {
+            Ok(list) => *songs = Arc::new(list),
+            Err(std::sync::mpsc::TryRecvError::Empty) => ui.ctx.request_repaint_after(Duration::from_millis(20)),
+            _ => {}
+        }
+        if !songs.is_empty() {
+            let songs = songs.clone();
+            section_title(ui, "On this device");
+            self.rows(ui, library::Rows { name: query, uri: "echofern:quick-search",
+                tracks: &songs, order: None, own: None, limit: 12, art: ui.available_width() >= TIGHT });
         }
     }
 
@@ -2859,3 +2899,23 @@ fn playlist_filter_matches_title_artist_album_and_multiword() {
     assert!(!track_matches_filter(&t, "chase nonexistent"));
 }
 
+
+
+fn quick_hits<'a>(query: &str, tracks: impl Iterator<Item = &'a Track>) -> Vec<Track> {
+    let terms: Vec<_> = query.split_whitespace().collect();
+    let mut seen = std::collections::HashSet::new();
+    tracks.filter(|t| t.is_playable() && seen.insert(&t.uri)).filter(|t| {
+        let title = t.title.to_lowercase();
+        let artist = t.artist_names.to_lowercase();
+        let album = t.album.as_ref().map(|a| a.name.to_lowercase()).unwrap_or_default();
+        terms.iter().all(|term| title.contains(term) || artist.contains(term) || album.contains(term))
+    }).take(12).cloned().collect()
+}
+
+#[test]
+fn quick_search_joins_title_and_artist_and_deduplicates() {
+    let song = Track { title: "Ocean Drive".into(), artist_names: "Blue Hill".into(),
+        uri: "spotify:track:1".into(), playable: true, ..Default::default() };
+    assert_eq!(quick_hits("hill ocean", [&song, &song].into_iter()).len(), 1);
+    assert!(quick_hits("hill river", [&song].into_iter()).is_empty());
+}

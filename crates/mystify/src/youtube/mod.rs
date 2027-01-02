@@ -4,6 +4,9 @@ use serde::{Deserialize, Serialize};
 use std::{fs, path::Path};
 mod google;
 mod matching;
+mod mix;
+mod recommend;
+use mix::is_mix;
 mod sync;
 #[cfg(test)]
 use sync::*;
@@ -23,6 +26,10 @@ struct Entry {
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct Snapshot {
     tracks: Vec<Track>,
+    #[serde(default)]
+    suggestions: HashMap<usize, Track>,
+    #[serde(default)]
+    confirmed: HashSet<String>,
     // Indices refer to tracks in source order, including repeated songs.
     sources: Vec<(Entry, Option<usize>)>,
 }
@@ -33,6 +40,28 @@ impl Snapshot {
             self.tracks.len() - 1
         });
         self.sources.push((entry, index));
+    }
+    fn accept(&mut self, i: usize) -> Result<()> {
+        let (entry, None) = self.sources.get(i).ok_or("Song no longer available.")? else {
+            return Err("Song already matched.");
+        };
+        let track = self
+            .suggestions
+            .remove(&i)
+            .ok_or("Suggestion no longer available.")?;
+        self.confirmed.insert(entry.id.clone());
+        let pos = self.sources[..i]
+            .iter()
+            .filter(|(_, n)| n.is_some())
+            .count();
+        self.tracks.insert(pos, track);
+        self.sources[i].1 = Some(pos);
+        for (_, n) in &mut self.sources[i + 1..] {
+            if let Some(j) = n {
+                *j += 1;
+            }
+        }
+        Ok(())
     }
     fn missing(&self) -> usize {
         self.sources.len() - self.tracks.len()
@@ -62,9 +91,15 @@ pub(crate) struct State {
     pub(crate) picker: bool,
     next_refresh: Option<std::time::Instant>,
     message: String,
+    link: String,
+    mixer: Option<mix::Mixer>,
+    importing: Option<String>,
+    draft: Option<(String, Arc<Library>)>,
+    show_missing: bool,
+    overview: Option<Arc<Vec<Track>>>,
+    pub(super) silent: bool,
     auth_url: Option<String>,
-    progress: Option<(usize, usize)>,
-    started_at: Option<std::time::Instant>,
+    progress: Option<Progress>,
 }
 
 fn location(user: &str) -> PathBuf {
@@ -104,9 +139,15 @@ fn save(path: &Path, lib: &Library) -> Result<()> {
     result
 }
 
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Progress {
+    percent: u8,
+    matches: usize,
+}
+
 pub(crate) enum Update {
-    Progress(String),
-    Meter(usize, usize),
+    Preview(Arc<Library>),
+    Progress(Progress, String),
     AuthUrl(String),
     Done(Result<(Arc<Library>, String)>),
 }
@@ -115,6 +156,8 @@ enum Task {
     Refresh,
     Sync(String),
     Import(String),
+    Add(String, Arc<Library>),
+    Accept(String, usize),
     Automatic,
     Toggle,
     Forget(String),
@@ -136,32 +179,44 @@ impl State {
         state
     }
     pub(crate) fn receive(&mut self, update: Update) {
+        if matches!(&update, Update::Preview(_) | Update::Done(_)) {
+            self.overview = None;
+        }
         match update {
-            Update::Progress(s) => {
-                self.auth_url = None;
-                self.message = s;
-            }
-            Update::Meter(done, total) => {
-                self.auth_url = None;
-                if total == 0 {
-                    self.progress = None;
-                    self.started_at = None;
+            Update::Preview(lib) => {
+                if let Some(id) = &self.importing {
+                    self.draft = Some((id.clone(), lib));
                 } else {
-                    if self.started_at.is_none() {
-                        self.started_at = Some(std::time::Instant::now());
-                    }
-                    self.progress = Some((done, total));
+                    self.library = lib;
                 }
+            }
+            Update::Progress(mut progress, message) => {
+                self.auth_url = None;
+                if let Some(previous) = self.progress {
+                    progress.percent = progress.percent.max(previous.percent);
+                }
+                self.progress = Some(progress);
+                self.message = message;
             }
             Update::AuthUrl(u) => self.auth_url = Some(u),
             Update::Done(result) => {
                 self.busy = false;
                 self.auth_url = None;
                 self.progress = None;
-                self.started_at = None;
+                self.job = None;
+                // Long imports can outlive the interval. Start the clock on
+                // completion so a slow run never immediately starts again.
+                self.next_refresh = Some(std::time::Instant::now() + Duration::from_secs(900));
+                let importing = self.importing.take();
                 match result {
                     Ok((library, msg)) => {
-                        self.library = library;
+                        if let Some(id) = importing {
+                            if library.synced.contains_key(&id) {
+                                self.draft = Some((id, library));
+                            }
+                        } else {
+                            self.library = library;
+                        }
                         self.message = msg;
                     }
                     Err(e) => self.message = e.into(),
@@ -170,30 +225,8 @@ impl State {
         }
     }
 
-    pub(crate) fn eta_label(&self) -> Option<String> {
-        let (done, total) = self.progress?;
-        if done == 0 || total == 0 || done >= total {
-            return None;
-        }
-        // Wait for a small sample so track 1 never flashes a wild number like "362m left".
-        if done < 10 && total > 30 {
-            return Some("Estimating…".into());
-        }
-        let elapsed = self.started_at?.elapsed().as_secs_f32();
-        if elapsed < 0.8 {
-            return Some("Estimating…".into());
-        }
-        let remaining = ((elapsed / done as f32) * (total - done) as f32).round() as u64;
-        if remaining < 10 {
-            Some("~5s".into())
-        } else if remaining < 30 {
-            Some("~20s".into())
-        } else if remaining < 60 {
-            Some("< 1 min".into())
-        } else {
-            let mins = ((remaining + 30) / 60).max(1);
-            Some(format!("~{mins} min"))
-        }
+    pub(crate) fn accepts(&self, id: tokio::task::Id) -> bool {
+        self.job.as_ref().is_some_and(|job| job.id() == id)
     }
 
     pub(crate) fn cancel_sign_in(&mut self) {
@@ -204,26 +237,38 @@ impl State {
         self.confirm = false;
         self.auth_url = None;
         self.progress = None;
-        self.started_at = None;
         self.message.clear();
+        self.mixer = None;
+        self.importing = None;
+        self.draft = None;
     }
 
     fn start(&mut self, jobs: &Jobs, task: Task) {
         if self.busy {
-            return;
+            if self.silent && matches!(task, Task::Import(_)) {
+                self.cancel_sign_in();
+            } else {
+                return;
+            }
         }
         if jobs.user.is_empty() {
             self.message = "Sign in to Spotify first.".into();
             return;
         }
-        if matches!(task, Task::Automatic | Task::Sync(_) | Task::Toggle) {
-            self.next_refresh = Some(std::time::Instant::now() + Duration::from_secs(900));
+        self.silent = matches!(task, Task::Automatic);
+        self.importing = if let Task::Import(id) = &task {
+            Some(id.clone())
+        } else {
+            None
+        };
+        if !self.silent {
+            self.draft = None;
+            self.show_missing = false;
         }
         self.busy = true;
         self.confirm = false;
         self.auth_url = None;
         self.progress = None;
-        self.started_at = None;
         self.message = match task {
             Task::Connect => "Choose your Google account in the browser…",
             Task::Refresh => "Refreshing playlists…",
@@ -235,8 +280,19 @@ impl State {
         let jobs = jobs.clone();
         self.job = Some(
             tokio::spawn(async move {
+                let started = std::time::Instant::now();
+                let id = tokio::task::id();
                 let result = run(&jobs, task, current).await;
-                jobs.send(Event::YouTube(Update::Done(result)));
+                // Only fixed status strings and totals, never names, URLs or tokens.
+                let status = match &result {
+                    Ok((_, msg)) => msg.as_str(),
+                    Err(error) => *error,
+                };
+                crate::crash::record(
+                    "youtube",
+                    format!("{status} in {:.1}s", started.elapsed().as_secs_f32()),
+                );
+                jobs.send(Event::YouTube(id, Update::Done(result)));
             })
             .abort_handle(),
         );
@@ -249,6 +305,39 @@ impl Drop for State {
             job.abort()
         }
     }
+}
+
+// Accept only the selected snapshot. Scheduled refreshes may have updated
+// other playlists, settings or credentials while this preview was open.
+fn add_draft(lib: &mut Library, id: &str, draft: &Library) -> Result<()> {
+    let entry = draft
+        .playlists
+        .iter()
+        .find(|p| p.id == id)
+        .ok_or("Playlist unavailable.")?;
+    let songs = draft
+        .synced
+        .get(id)
+        .filter(|s| !s.tracks.is_empty())
+        .ok_or("No playable matches yet.")?;
+    if !lib.playlists.iter().any(|p| p.id == id) {
+        lib.playlists.push(entry.clone());
+        if !is_mix(id) {
+            lib.linked.insert(id.to_owned());
+        }
+    }
+    for (e, _) in &songs.sources {
+        if let Some(&flag) = draft.categories.get(&e.id) {
+            lib.categories.insert(e.id.clone(), flag);
+        }
+    }
+    let merged = if is_mix(id) {
+        songs.clone()
+    } else {
+        sync::merge(lib.synced.get(id), songs, false)
+    };
+    lib.synced.insert(id.to_owned(), merged);
+    Ok(())
 }
 
 async fn run(jobs: &Jobs, task: Task, current: Arc<Library>) -> Result<(Arc<Library>, String)> {
@@ -265,7 +354,17 @@ async fn run(jobs: &Jobs, task: Task, current: Arc<Library>) -> Result<(Arc<Libr
         }
     }
     let mut lib = (*current).clone();
-    let message = if matches!(task, Task::Toggle) {
+    let preview = matches!(task, Task::Import(_));
+    let message = if let Task::Add(id, draft) = task {
+        add_draft(&mut lib, &id, &draft)?;
+        "Playlist added to your Echofern library.".into()
+    } else if let Task::Accept(id, i) = task {
+        lib.synced
+            .get_mut(&id)
+            .ok_or("Playlist unavailable.")?
+            .accept(i)?;
+        "Match saved on this device.".into()
+    } else if matches!(task, Task::Toggle) {
         lib.paused = !lib.paused;
         if lib.paused {
             "Automatic updates paused."
@@ -275,7 +374,7 @@ async fn run(jobs: &Jobs, task: Task, current: Arc<Library>) -> Result<(Arc<Libr
         .into()
     } else if let Task::Forget(id) = task {
         lib.synced.remove(&id);
-        if lib.linked.remove(&id) {
+        if lib.linked.remove(&id) || is_mix(&id) {
             lib.playlists.retain(|list| list.id != id);
         }
         "Local copy removed.".into()
@@ -287,14 +386,16 @@ async fn run(jobs: &Jobs, task: Task, current: Arc<Library>) -> Result<(Arc<Libr
             .map_err(|_| NETWORK)?;
         let interactive = matches!(task, Task::Connect);
         let jobs_for_url = jobs.clone();
-        let (creds, token) = google::login(&client, lib.credentials.take(), interactive, move |u| {
-            jobs_for_url.send(Event::YouTube(Update::AuthUrl(u.to_owned())));
-        })
-        .await?;
+        let job_id = tokio::task::id();
+        let (creds, token) =
+            google::login(&client, lib.credentials.take(), interactive, move |u| {
+                jobs_for_url.send(Event::YouTube(job_id, Update::AuthUrl(u.to_owned())));
+            })
+            .await?;
         lib.credentials = Some(creds);
         if interactive {
             // Liked videos have the same special ID for every Google account.
-            lib.synced.clear();
+            lib.synced.retain(|id, _| is_mix(id));
             lib.categories.clear();
             lib.linked.clear();
         }
@@ -303,16 +404,22 @@ async fn run(jobs: &Jobs, task: Task, current: Arc<Library>) -> Result<(Arc<Libr
             Task::Import(id) => {
                 if !lib.playlists.iter().any(|p| p.id == id) {
                     let title = google::playlist_title(&client, &token, &id).await?;
-                    lib.playlists.push(Entry { id: id.clone(), title, channel: String::new() });
+                    lib.playlists.push(Entry {
+                        id: id.clone(),
+                        title,
+                        channel: String::new(),
+                    });
                     lib.linked.insert(id.clone());
                 }
                 Some(id)
             }
             _ => None,
         };
-        sync::refresh(jobs, &client, &token, &mut lib, target).await?
+        sync::refresh(jobs, &client, &token, &mut lib, target, preview).await?
     };
-    save(&path, &lib)?;
+    if !preview {
+        save(&path, &lib)?;
+    }
     Ok((Arc::new(lib), message))
 }
 
@@ -364,11 +471,13 @@ mod tests {
             |_, _| async { Err("offline") },
         )
         .await;
-        assert!(failed.is_err());
+        let partial = failed.unwrap();
+        assert_eq!(partial.tracks.len(), 1);
+        assert_eq!(partial.missing(), 1);
         assert_eq!(old.tracks.len(), 3);
     }
     #[tokio::test]
-    async fn refresh_shares_lookups_but_never_carries_misses_into_the_next_batch() {
+    async fn refresh_shares_lookups_and_automatically_uses_suggestions() {
         let entry = |id: &str, channel: &str| Entry {
             id: id.into(),
             title: "Glow".into(),
@@ -390,7 +499,7 @@ mod tests {
         let a = reconcile(first, None, &mut batch, &mut search)
             .await
             .unwrap();
-        assert_eq!(a.tracks.len(), 1);
+        assert_eq!(a.tracks.len(), 2);
         let second = vec![
             entry("c", "Ferns"),
             entry("d", "Guest"),
@@ -400,8 +509,8 @@ mod tests {
         let b = reconcile(second, None, &mut batch, &mut search)
             .await
             .unwrap();
-        assert_eq!(b.tracks.len(), 2);
-        assert_eq!(b.missing(), 2);
+        assert_eq!(b.tracks.len(), 3);
+        assert_eq!(b.missing(), 1);
         assert_eq!(calls, 2);
         let mut retries = 0;
         reconcile(
@@ -415,7 +524,7 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(retries, 1);
+        assert_eq!(retries, 0);
     }
 
     #[test]
@@ -451,7 +560,7 @@ mod tests {
     }
 }
 
-#[cfg(all(test, feature = "lab"))]
+#[cfg(test)]
 pub(crate) fn sample() -> State {
     let mut snapshot = Snapshot::default();
     for (n, (title, artist)) in [
@@ -492,9 +601,60 @@ pub(crate) fn sample() -> State {
     state
 }
 
+#[cfg(all(test, feature = "lab"))]
+pub(crate) fn sample_import() -> State {
+    let mut state = sample();
+    Arc::make_mut(&mut state.library)
+        .synced
+        .get_mut("example")
+        .unwrap()
+        .suggestions
+        .insert(
+            2,
+            Track {
+                title: "Old Tram Session".into(),
+                artist_names: "Pale Vale".into(),
+                playable: true,
+                uri: "spotify:track:suggestion".into(),
+                ..Default::default()
+            },
+        );
+    let songs = Arc::make_mut(&mut state.library)
+        .synced
+        .get_mut("example")
+        .unwrap();
+    *songs = sync::merge(None, songs, false);
+    state.draft = Some(("example".into(), state.library.clone()));
+    state.message = "100% · 5 playable · 0 unmatched".into();
+    let lib = Arc::make_mut(&mut state.library);
+    lib.synced.clear();
+    lib.playlists.clear();
+    state.picker = true;
+    state
+}
+
+const ALL: &str = "@all";
 pub(crate) const PREFIX: &str = "echofern:youtube:";
 
 impl State {
+    pub(crate) fn all_songs(&mut self) -> Arc<Vec<Track>> {
+        self.overview
+            .get_or_insert_with(|| {
+                let mut seen = HashSet::new();
+                Arc::new(
+                    self.library
+                        .playlists
+                        .iter()
+                        .filter_map(|p| self.library.synced.get(&p.id))
+                        .flat_map(|s| &s.tracks)
+                        .filter(|t| seen.insert(&t.uri))
+                        .cloned()
+                        .collect(),
+                )
+            })
+            .clone()
+    }
+
     pub(crate) fn songs(&self) -> Vec<LibraryItem> {
         self.library
             .playlists
@@ -508,7 +668,15 @@ impl State {
                     uri: format!("{PREFIX}{}", p.id),
                     name: p.title.clone(),
                     kind: LibraryKind::Playlist,
-                    subtitle: format!("{} songs", tracks.len()),
+                    subtitle: format!(
+                        "{} · {} songs",
+                        if is_mix(&p.id) {
+                            "Local mix"
+                        } else {
+                            "YouTube"
+                        },
+                        tracks.len()
+                    ),
                     count: Some(tracks.len() as u64),
                     ..Default::default()
                 })
@@ -517,7 +685,11 @@ impl State {
     }
     fn due(&mut self, now: std::time::Instant) -> bool {
         let first = now + Duration::from_secs(30);
-        now >= *self.next_refresh.get_or_insert(first) && !self.busy && !self.library.paused
+        now >= *self.next_refresh.get_or_insert(first)
+            && !self.busy
+            && self.mixer.is_none()
+            && self.draft.is_none()
+            && !self.library.paused
     }
 }
 impl Desk {
@@ -528,7 +700,11 @@ impl Desk {
         let now = std::time::Instant::now();
         if self.youtube.due(now) {
             self.youtube.next_refresh = Some(now + Duration::from_secs(900));
-            for r in [Route::library(), self.route.clone()] {
+            let mut routes = vec![Route::library()];
+            if self.route != Route::library() {
+                routes.push(self.route.clone());
+            }
+            for r in routes {
                 if (r == Route::library()
                     || r.uri().starts_with("spotify:playlist:")
                     || r.uri() == LIKED)
@@ -538,8 +714,7 @@ impl Desk {
                     self.reload(r);
                 }
             }
-            if self.youtube.library.credentials.is_some() && !self.youtube.library.synced.is_empty()
-            {
+            if self.youtube.library.credentials.is_some() {
                 self.youtube.start(&self.jobs, Task::Automatic);
             }
         }
@@ -555,6 +730,75 @@ impl Desk {
 mod periodic_tests {
     use super::*;
     #[test]
+    fn linked_playlist_is_private_to_preview_until_added() {
+        let draft = sample().library.clone();
+        let mut state = State::default();
+        state.importing = Some("example".into());
+        state.receive(Update::Preview(draft.clone()));
+        assert!(state.songs().is_empty());
+        assert!(state.all_songs().is_empty());
+        state.receive(Update::Done(Ok((draft.clone(), "ready".into()))));
+        assert!(state.library.linked.is_empty());
+        assert!(state.songs().is_empty());
+        let mut next = Library {
+            paused: true,
+            ..Default::default()
+        };
+        add_draft(&mut next, "example", &draft).unwrap();
+        add_draft(&mut next, "example", &draft).unwrap();
+        assert!(next.paused);
+        assert!(next.linked.contains("example"));
+        assert_eq!(next.playlists.len(), 1);
+        state.receive(Update::Done(Ok((Arc::new(next), "added".into()))));
+        assert_eq!(state.songs()[0].count, Some(4));
+        assert_eq!(state.all_songs().len(), 4);
+    }
+
+    #[test]
+    fn preview_rebuilds_overview_and_never_duplicates_a_song() {
+        let mut state = State::default();
+        assert!(state.all_songs().is_empty());
+        let mut lib = (*sample().library).clone();
+        lib.playlists.push(lib.playlists[0].clone());
+        state.receive(Update::Preview(Arc::new(lib)));
+        assert_eq!(state.all_songs().len(), 4);
+    }
+    #[test]
+    fn finishing_a_long_sync_does_not_trigger_an_immediate_restart() {
+        let mut state = State::default();
+        let now = std::time::Instant::now();
+        state.next_refresh = Some(now);
+        state.busy = true;
+        for percent in [40, 49, 35, 54, 99] {
+            state.receive(Update::Progress(
+                Progress {
+                    percent,
+                    matches: 3,
+                },
+                String::new(),
+            ));
+            assert!(state.progress.unwrap().percent >= percent.max(40));
+        }
+        state.receive(Update::Done(Ok((Arc::default(), "Done".into()))));
+        assert!(!state.due(now + Duration::from_secs(899)));
+        assert!(state.due(now + Duration::from_secs(901)));
+        assert!(state.progress.is_none());
+    }
+
+    #[tokio::test]
+    async fn cancelled_job_cannot_overwrite_a_new_preview() {
+        let mut state = State::default();
+        let old = tokio::spawn(std::future::pending::<()>());
+        state.job = Some(old.abort_handle());
+        assert!(state.accepts(old.id()));
+        state.cancel_sign_in();
+        let next = tokio::spawn(std::future::pending::<()>());
+        state.job = Some(next.abort_handle());
+        assert!(!state.accepts(old.id()));
+        assert!(state.accepts(next.id()));
+    }
+
+    #[test]
     fn refresh_waits_for_idle_and_respects_pause() {
         let mut state = State::default();
         let now = std::time::Instant::now();
@@ -567,4 +811,25 @@ mod periodic_tests {
         Arc::make_mut(&mut state.library).paused = true;
         assert!(!state.due(later));
     }
+}
+
+#[cfg(all(test, feature = "lab"))]
+pub(crate) fn sample_mix() -> State {
+    let mut state = sample();
+    let lib = Arc::make_mut(&mut state.library);
+    lib.playlists.push(Entry {
+        id: "example2".into(),
+        title: "Evening commute".into(),
+        channel: String::new(),
+    });
+    let mut s = Snapshot::default();
+    for (entry, n) in &lib.synced["example"].sources[..2] {
+        s.push(
+            entry.clone(),
+            n.map(|j| lib.synced["example"].tracks[j].clone()),
+        );
+    }
+    lib.synced.insert("example2".into(), s);
+    state.picker = true;
+    state
 }

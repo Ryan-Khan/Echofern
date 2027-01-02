@@ -137,7 +137,7 @@ final class SpotifySync {
         return true;
     }
 
-    private void refreshTokenIfNeeded() throws Exception {
+    private synchronized void refreshTokenIfNeeded() throws Exception {
         long expiresAt = prefs.getLong("expires_at", 0);
         if (!prefs.getString("access_token", "").isEmpty() && System.currentTimeMillis() < expiresAt - 30_000) {
             return;
@@ -231,14 +231,14 @@ final class SpotifySync {
     List<TrackItem> searchCatalog(String query) throws Exception {
         List<TrackItem> out = new ArrayList<>();
         if (query == null || query.trim().isEmpty()) return out;
-        String url = "https://api.spotify.com/v1/search?type=track&limit=20&q=" + enc(query.trim());
+        String url = "https://api.spotify.com/v1/search?type=track&limit=10&q=" + enc(query.trim());
         JSONObject root = apiGet(url);
         JSONObject tracksObj = root.optJSONObject("tracks");
         JSONArray items = tracksObj != null ? tracksObj.optJSONArray("items") : null;
         if (items != null) {
             for (int i = 0; i < items.length(); i++) {
                 JSONObject t = items.optJSONObject(i);
-                if (t != null) out.add(parseTrack(t));
+                if (t != null && t.optBoolean("is_playable", true)) out.add(parseTrack(t));
             }
         }
         return out;

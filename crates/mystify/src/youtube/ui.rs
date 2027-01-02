@@ -12,7 +12,7 @@ fn buttons(ui: &mut Ui, labels: &[&str], primary: Option<usize>) -> Option<usize
             s,
             if w >= 176. {
                 match *s {
-                    "Sync" => Some(Icon::Repeat),
+                    "Refresh" => Some(Icon::Repeat),
                     "All playlists" => Some(Icon::Grid),
                     "Remove copy" => Some(Icon::Trash),
                     _ => None,
@@ -71,12 +71,11 @@ impl Desk {
             ctx.request_repaint();
         }
         let screen = ctx.screen;
-        let height =
-            if self.youtube.library.credentials.is_some() || self.youtube.busy {
-                520.
-            } else {
-                430.
-            };
+        let height = if self.youtube.library.credentials.is_some() || self.youtube.busy {
+            520.
+        } else {
+            430.
+        };
         let area = Rect::from_center_size(
             screen.center() + vec2(0., 12. * (1. - t)),
             vec2(
@@ -118,7 +117,9 @@ impl Desk {
                     ui.painter()
                         .fill(area, 24., spotify::panel_color().fade(0.94));
                 }
-                let show_back = self.youtube.busy || !self.youtube.message.is_empty();
+                let show_back = self.youtube.mixer.is_some()
+                    || self.youtube.busy
+                    || !self.youtube.message.is_empty();
                 if show_back {
                     if pill(
                         ui,
@@ -135,7 +136,11 @@ impl Desk {
                 text(
                     ui,
                     sub(area, title_x, 14., area.width() - title_x - 110., 37.),
-                    "Sync YouTube",
+                    if self.youtube.mixer.is_some() {
+                        "Mix two playlists"
+                    } else {
+                        "Sync YouTube"
+                    },
                     22.,
                     Weight::Bold,
                     text_color(),
@@ -154,6 +159,7 @@ impl Desk {
                 });
             });
         if close {
+            self.youtube.mixer = None;
             self.youtube.picker = false;
             self.youtube.confirm = false;
             ctx.request_repaint();
@@ -168,24 +174,14 @@ impl Desk {
             vec2(pw, ph),
         );
         let bars = 8usize;
-        let frac = self
-            .youtube
-            .progress
-            .map(|(d, t)| (d as f32 / t.max(1) as f32).clamp(0., 1.))
-            .unwrap_or(0.);
-        let lit = (frac * bars as f32).ceil() as usize;
+        let progress = self.youtube.progress.unwrap_or_default();
+        let lit = progress.percent as usize * bars / 100;
         let gap = 3.;
         let bw = 5.;
-        let label = match (self.youtube.progress, self.youtube.eta_label()) {
-            (Some((d, t)), Some(eta)) => {
-                let pct = ((d as f32 / t.max(1) as f32) * 100.).round() as u32;
-                format!("Syncing {pct}% · {eta}")
-            }
-            (Some((d, t)), None) => {
-                let pct = ((d as f32 / t.max(1) as f32) * 100.).round() as u32;
-                format!("Syncing {pct}%")
-            }
-            _ => "Syncing YouTube…".into(),
+        let label = if self.youtube.progress.is_some() {
+            format!("{}% · {} found", progress.percent, progress.matches)
+        } else {
+            "Checking YouTube…".into()
         };
         let mut clicked = false;
         Panel::new("yt-sync-pill", pill_rect)
@@ -203,7 +199,15 @@ impl Desk {
                     let bh = (5. + 15. * (i as f32 / (bars - 1) as f32)).round();
                     let bx = pill_rect.left() + 12. + i as f32 * (bw + gap);
                     let br = Rect::from_min_size(vec2(bx, baseline - bh), vec2(bw, bh));
-                    p.fill(br, 1., if i < lit { accent_color() } else { Color::white(0.14) });
+                    p.fill(
+                        br,
+                        1.,
+                        if i < lit {
+                            accent_color()
+                        } else {
+                            Color::white(0.14)
+                        },
+                    );
                 }
                 drop(p);
                 let tx = pill_rect.left() + 12. + bars as f32 * (bw + gap) + 8.;
@@ -229,14 +233,13 @@ impl Desk {
         if !self.youtube.busy {
             return;
         }
-        let Some((done, total)) = self.youtube.progress else {
+        let Some(progress) = self.youtube.progress else {
             return;
         };
-        let frac = (done as f32 / total.max(1) as f32).clamp(0., 1.);
         let meter = row(ui, 44.);
         surface(ui, meter, 10., 0.);
         let bars = 12usize;
-        let lit = (frac * bars as f32).ceil() as usize;
+        let lit = progress.percent as usize * bars / 100;
         let bar_area_w = (meter.width() - 156.).max(120.);
         let gap = 6.;
         let bw = ((bar_area_w - gap * (bars - 1) as f32) / bars as f32).max(6.);
@@ -257,25 +260,365 @@ impl Desk {
             }
         }
         drop(paint);
-        let pct = (frac * 100.).round() as u32;
-        let eta = self
-            .youtube
-            .eta_label()
-            .map(|e| format!("{pct}% · {e}"))
-            .unwrap_or_else(|| format!("{pct}%"));
+        let label = format!("{}% · {} found", progress.percent, progress.matches);
         right(
             ui,
             sub(meter, meter.width() - 134., 0., 120., 44.),
-            &eta,
+            &label,
             13.,
             Weight::Bold,
             accent_color(),
         );
     }
 
+    fn youtube_link(&mut self, ui: &mut Ui) {
+        let b = row(ui, 38.);
+        let width = (b.width() - 180.).max(70.);
+        let input = ui.in_rect("yt-link", sub(b, 0., 2., width, 34.), |ui| {
+            ui.add(
+                TextEdit::new(&mut self.youtube.link)
+                    .hint("YouTube playlist link")
+                    .width(width),
+            )
+        });
+        self.v.editing |= input.focused;
+        let paste = pill(
+            ui,
+            "yt-paste",
+            sub(b, width + 6., 0., 66., 38.),
+            "Paste",
+            None,
+            false,
+        );
+        if paste {
+            if let Some(link) = ui.ctx.clipboard_text().filter(|s| !s.trim().is_empty()) {
+                self.youtube.link = link.trim().to_owned();
+            } else {
+                self.youtube.message = "Click the link field and press Ctrl+V to paste.".into();
+                return;
+            }
+        }
+        if input.changed {
+            self.youtube.message.clear();
+        }
+        let submit = pill(
+            ui,
+            "yt-find",
+            sub(b, width + 78., 0., 102., 38.),
+            "Find songs",
+            None,
+            true,
+        );
+        if submit || (input.focused && ui.ctx.input.take_key(Key::Enter)) {
+            if let Some(id) = google::playlist_id(&self.youtube.link) {
+                self.youtube.start(&self.jobs, Task::Import(id));
+            } else {
+                self.youtube.message =
+                    "Paste a YouTube or YouTube Music link containing list=…".into();
+            }
+        }
+        setting_hint(
+            ui,
+            "Preview Spotify matches before adding a playlist to Echofern.",
+        );
+    }
+
+    fn review_option(
+        &mut self,
+        ui: &mut Ui,
+        b: Rect,
+        id: &str,
+        i: usize,
+        source: &Entry,
+        t: &Track,
+        draft: bool,
+    ) {
+        surface(ui, b, 11., 0.);
+        let w = (b.width() - if draft { 100. } else { 186. }).max(12.);
+        if !draft
+            && pill(
+                ui,
+                ("yt-lookup", i),
+                sub(b, b.width() - 168., 6., 84., 37.),
+                "Search",
+                None,
+                false,
+            )
+        {
+            self.go(Route::Search(
+                matching::query(source).unwrap_or_else(|| source.title.clone()),
+            ));
+        }
+        text(
+            ui,
+            sub(b, 12., 3., w, 22.),
+            &source.title,
+            14.,
+            Weight::Semibold,
+            text_color(),
+        );
+        text(
+            ui,
+            sub(b, 12., 24., w, 21.),
+            &format!("Try {} · {}", t.title, t.artist_names),
+            12.,
+            Weight::Medium,
+            accent_color(),
+        );
+        if pill(
+            ui,
+            ("yt-use", id, i),
+            sub(b, b.width() - 76., 6., 66., 37.),
+            "Use",
+            None,
+            true,
+        ) {
+            if draft {
+                if let Some((_, d)) = &mut self.youtube.draft {
+                    if let Some(list) = Arc::make_mut(d).synced.get_mut(id) {
+                        if list.accept(i).is_ok() {
+                            self.youtube.message = format!(
+                                "{} playable · {} unmatched",
+                                list.tracks.len(),
+                                list.missing()
+                            );
+                        }
+                    }
+                }
+            } else {
+                self.youtube
+                    .start(&self.jobs, Task::Accept(id.to_owned(), i));
+            }
+        }
+    }
+
+    fn youtube_preview(&mut self, ui: &mut Ui, id: &str, draft: &Arc<Library>) {
+        let Some(list) = draft.playlists.iter().find(|p| p.id == id) else {
+            return;
+        };
+        let Some(s) = draft.synced.get(id) else {
+            return;
+        };
+        let title = row(ui, 30.);
+        text(ui, title, &list.title, 19., Weight::Bold, text_color());
+        let count = s.tracks.len();
+        let pending = if self.youtube.busy {
+            "checking"
+        } else {
+            "unmatched"
+        };
+        if self.youtube.busy {
+            setting_hint(ui, &format!("{count} playable · {} {pending}", s.missing()));
+        } else {
+            para(ui, &self.youtube.message);
+        }
+        if !self.youtube.busy {
+            let add = if self.youtube.library.synced.contains_key(id) {
+                "Update playlist"
+            } else {
+                "Add to library"
+            };
+            let action = if count > 0 {
+                buttons(ui, &[add, "Discard"], Some(0))
+            } else {
+                buttons(ui, &["Try another link"], None).map(|_| 1)
+            };
+            match action {
+                Some(0) => {
+                    self.youtube
+                        .start(&self.jobs, Task::Add(id.to_owned(), draft.clone()));
+                    self.youtube.link.clear();
+                    self.youtube.picker = false;
+                    self.go(Route::YouTube(format!("{PREFIX}{id}")));
+                    return;
+                }
+                Some(1) => {
+                    self.youtube.draft = None;
+                    self.youtube.message.clear();
+                    return;
+                }
+                _ => {}
+            }
+        } else {
+            self.sync_meter(ui);
+        }
+        if s.sources.is_empty() {
+            para(
+                ui,
+                "No accessible music tracks were found in this playlist.",
+            );
+        }
+        for (i, (entry, index)) in s.sources.iter().enumerate() {
+            let b = row(ui, 49.);
+            if !b.intersects(&ui.clip) {
+                continue;
+            }
+            if !self.youtube.busy && index.is_none() {
+                if let Some(t) = s.suggestions.get(&i) {
+                    self.review_option(ui, b, id, i, entry, t, true);
+                    continue;
+                }
+            }
+            let track = index.and_then(|n| s.tracks.get(n));
+            let (title, by) = track.map_or((entry.title.as_str(), pending), |t| {
+                (t.title.as_str(), t.artist_names.as_str())
+            });
+            surface(ui, b, 11., 0.);
+            let w = (b.width() - 76.).max(20.);
+            text(
+                ui,
+                sub(b, 12., 3., w, 22.),
+                title,
+                14.,
+                Weight::Semibold,
+                text_color(),
+            );
+            text(
+                ui,
+                sub(b, 12., 24., w, 20.),
+                by,
+                12.,
+                Weight::Medium,
+                muted_color(),
+            );
+            if let Some(n) = index {
+                if pill(
+                    ui,
+                    ("yt-audition", i),
+                    sub(b, b.width() - 48., 6., 38., 37.),
+                    "",
+                    Some(Icon::Play),
+                    false,
+                ) {
+                    self.play_index(
+                        &list.title,
+                        &format!("{PREFIX}{id}"),
+                        &s.tracks,
+                        *n,
+                        ui.ctx.time,
+                    );
+                }
+            }
+        }
+    }
+
+    fn youtube_mix(&mut self, ui: &mut Ui, lib: &Library) {
+        let mut choices: Vec<_> = lib
+            .playlists
+            .iter()
+            .filter_map(|p| {
+                let songs = &lib.synced.get(&p.id)?.tracks;
+                (!songs.is_empty()).then_some((&p.id, &p.title, songs))
+            })
+            .collect();
+        for page in self.pages.values() {
+            if let Page::List(p) = page.as_ref() {
+                if !p.tracks.is_empty()
+                    && (p.uri.starts_with("spotify:playlist:") || p.uri == LIKED)
+                {
+                    choices.push((&p.uri, &p.title, &p.tracks));
+                }
+            }
+        }
+        choices.sort_by_key(|(id, name, _)| (*name, *id));
+        choices.dedup_by_key(|(id, _, _)| *id);
+        let mixer = self.youtube.mixer.as_mut().unwrap();
+        mixer.ids.retain(|id| choices.iter().any(|c| c.0 == id));
+        para(ui,"Pick two lists to alternate songs. Shared tracks play once. Open a Spotify playlist first to include it here.");
+        let b = row(ui, 38.);
+        let r = ui.in_rect("mix-name", b, |ui| {
+            ui.add(
+                TextEdit::new(&mut mixer.name)
+                    .hint("Mix name (optional)")
+                    .width(b.width()),
+            )
+        });
+        self.v.editing |= r.focused;
+        if let [a, b] = mixer.ids.as_slice() {
+            let get = |id: &String| {
+                let (_, title, songs) = choices.iter().find(|c| c.0 == id).unwrap();
+                (title.as_str(), songs.as_slice())
+            };
+            match buttons(ui, &["Create mix", "Cancel"], Some(0)) {
+                Some(0) => {
+                    match mix::blend(lib, [get(a), get(b)], &mixer.name) {
+                        Ok((id, draft)) => {
+                            self.youtube.mixer = None;
+                            self.youtube.start(&self.jobs, Task::Add(id.clone(), draft));
+                            self.youtube.picker = false;
+                            self.go(Route::YouTube(format!("{PREFIX}{id}")));
+                        }
+                        Err(error) => setting_hint(ui, error),
+                    }
+                    return;
+                }
+                Some(1) => {
+                    self.youtube.mixer = None;
+                    return;
+                }
+                _ => {}
+            }
+        } else if buttons(ui, &["Cancel"], None).is_some() {
+            self.youtube.mixer = None;
+            return;
+        }
+        if choices.len() < 2 {
+            setting_hint(ui, "Sync or open another playlist to make a mix.");
+        }
+        for (id, name, tracks) in choices {
+            let b = row(ui, 60.);
+            let selected = mixer.ids.iter().position(|v| v == id);
+            surface(ui, b, 13., 0.);
+            let w = b.width() - 132.;
+            text(
+                ui,
+                sub(b, 12., 6., w, 24.),
+                name,
+                15.,
+                Weight::Semibold,
+                text_color(),
+            );
+            text(
+                ui,
+                sub(b, 12., 30., w, 22.),
+                &format!("{} songs", tracks.len()),
+                13.,
+                Weight::Medium,
+                muted_color(),
+            );
+            if (selected.is_some() || mixer.ids.len() < 2)
+                && pill(
+                    ui,
+                    ("mix-choice", id),
+                    sub(b, b.width() - 105., 11., 93., 38.),
+                    match selected {
+                        Some(0) => "First",
+                        Some(_) => "Second",
+                        None => "Select",
+                    },
+                    None,
+                    selected.is_some(),
+                )
+            {
+                if let Some(n) = selected {
+                    mixer.ids.remove(n);
+                } else {
+                    mixer.ids.push(id.clone());
+                }
+            }
+        }
+    }
+
     fn youtube_options(&mut self, ui: &mut Ui) {
         let lib = self.youtube.library.clone();
         ui.spacing = 10.;
+        if self.youtube.mixer.is_some() {
+            return self.youtube_mix(ui, &lib);
+        }
+        if let Some((id, draft)) = self.youtube.draft.clone() {
+            self.youtube_preview(ui, &id, &draft);
+            return;
+        }
         let label = if lib.paused {
             "Auto-sync off"
         } else {
@@ -347,7 +690,7 @@ impl Desk {
             para(ui, "Pick your playlists. Only matched Spotify songs appear in your library. Your originals stay unchanged.");
             if self.youtube.busy {
                 setting_hint(ui, &self.youtube.message);
-        self.sync_meter(ui);
+                self.sync_meter(ui);
                 let actions = row(ui, 40.);
                 let half = (actions.width() - 8.) / 2.;
                 if let Some(url) = self.youtube.auth_url.clone() {
@@ -360,7 +703,8 @@ impl Desk {
                         true,
                     ) {
                         ui.ctx.copy_text(url);
-                        ui.ctx.toast(Some(Icon::Check), "Google sign-in link copied");
+                        ui.ctx
+                            .toast(Some(Icon::Check), "Google sign-in link copied");
                     }
                     if pill(
                         ui,
@@ -396,7 +740,7 @@ impl Desk {
                 self.youtube.start(&self.jobs, Task::Connect);
             }
             setting_hint(ui, &self.youtube.message);
-        self.sync_meter(ui);
+            self.sync_meter(ui);
             return;
         }
         if !self.youtube.busy {
@@ -411,11 +755,11 @@ impl Desk {
                     _ => (),
                 }
             } else {
-                match buttons(ui, &["Sync now", "Reconnect", "Disconnect"], Some(0)) {
+                match buttons(ui, &["Refresh all", "Reconnect", "Disconnect"], Some(0)) {
                     Some(0) => {
                         self.youtube.start(&self.jobs, Task::Refresh);
-                        // Auto-minimize so the user can keep browsing & listening freely!
                         self.youtube.picker = false;
+                        self.go(Route::YouTube(format!("{PREFIX}{ALL}")));
                     }
                     Some(1) => self.youtube.start(&self.jobs, Task::Connect),
                     Some(2) => self.youtube.confirm = true,
@@ -425,15 +769,24 @@ impl Desk {
         }
         setting_hint(ui, &self.youtube.message);
         self.sync_meter(ui);
-        setting_hint(ui, "Sync now checks your playlists and Liked Music. For a playlist saved from another channel, copy its YouTube link first.");
-        if !self.youtube.busy && !self.youtube.confirm
-            && buttons(ui, &["Paste playlist link"], None) == Some(0)
-        {
-            if let Some(id) = ui.ctx.clipboard_text().as_deref().and_then(google::playlist_id) {
-                self.youtube.start(&self.jobs, Task::Import(id));
-                self.youtube.picker = false;
-            } else {
-                self.youtube.message = "Copy a YouTube playlist link, then try again.".into();
+        if (!self.youtube.busy || self.youtube.silent) && !self.youtube.confirm {
+            self.youtube_link(ui);
+        }
+        let any = lib.synced.values().any(|s| !s.tracks.is_empty());
+        let actions: &[&str] = match (any, self.youtube.busy || self.youtube.confirm) {
+            (true, false) => &["View all songs", "Mix two playlists"],
+            (true, true) => &["View all songs"],
+            (false, false) => &["Mix two playlists"],
+            _ => &[],
+        };
+        if !actions.is_empty() {
+            if let Some(n) = buttons(ui, actions, None) {
+                if actions[n] == "View all songs" {
+                    self.youtube.picker = false;
+                    self.go(Route::YouTube(format!("{PREFIX}{ALL}")));
+                } else {
+                    self.youtube.mixer = Some(Default::default());
+                }
             }
         }
         if lib.playlists.is_empty() {
@@ -445,14 +798,32 @@ impl Desk {
         for list in &lib.playlists {
             let b = row(ui, 72.);
             let saved = lib.synced.get(&list.id);
-            let w = if saved.is_some() { 172. } else { 94. };
+            let w = if saved.is_some() && !is_mix(&list.id) {
+                172.
+            } else {
+                94.
+            };
             let x = (b.width() - w - 10.).max(10.);
             surface(ui, b, 15., 0.);
             let name = sub(b, 16., 9., (x - 23.).max(10.), 29.);
             text(ui, name, &list.title, 16., Weight::Semibold, text_color());
             let info = saved.map_or_else(
-                || "YouTube".to_owned(),
-                |s| format!("{} matched  ·  {} unmatched", s.tracks.len(), s.missing()),
+                || {
+                    if self.youtube.busy {
+                        "Checking YouTube…".to_owned()
+                    } else {
+                        "Ready to sync".to_owned()
+                    }
+                },
+                |s| {
+                    if is_mix(&list.id) {
+                        format!("Local mix · {} songs", s.tracks.len())
+                    } else if self.youtube.busy {
+                        format!("{} playable so far", s.tracks.len())
+                    } else {
+                        format!("{} playable  ·  {} unmatched", s.tracks.len(), s.missing())
+                    }
+                },
             );
             text(
                 ui,
@@ -476,16 +847,19 @@ impl Desk {
                 self.go(Route::YouTube(format!("{PREFIX}{}", list.id)));
             }
             if !self.youtube.busy
+                && !is_mix(&list.id)
                 && pill(
                     ui,
                     ("yt-sync", &list.id),
                     sub(b, b.width() - 98., 18., 86., 36.),
-                    "Sync",
+                    "Refresh",
                     None,
                     saved.is_none(),
                 )
             {
-                self.youtube.start(&self.jobs, Task::Sync(list.id.clone()))
+                self.youtube.start(&self.jobs, Task::Sync(list.id.clone()));
+                self.youtube.picker = false;
+                self.go(Route::YouTube(format!("{PREFIX}{}", list.id)));
             }
         }
     }
@@ -494,13 +868,58 @@ impl Desk {
         let lib = self.youtube.library.clone();
         let id = key.strip_prefix(PREFIX).unwrap_or(key);
         ui.spacing = 10.;
+        if id == ALL {
+            page_title(ui, "YouTube songs");
+            let songs = self.youtube.all_songs();
+            let n = songs.len();
+            setting_hint(ui, &format!("{n} playable songs · Your Library"));
+            if self.youtube.busy {
+                setting_hint(ui, &self.youtube.message);
+                self.sync_meter(ui);
+            } else {
+                setting_hint(ui, &self.youtube.message);
+            }
+            let actions: &[&str] = if n > 0 {
+                &["Play", "YT Sync"]
+            } else {
+                &["YT Sync"]
+            };
+            match buttons(ui, actions, Some(0)) {
+                Some(0) if n > 0 => self.play_index("YouTube songs", key, &songs, 0, ui.ctx.time),
+                Some(_) => self.youtube.picker = true,
+                None => {}
+            }
+            if n > 0 {
+                self.rows(
+                    ui,
+                    library::Rows {
+                        name: "YouTube songs",
+                        uri: key,
+                        tracks: &songs,
+                        order: None,
+                        own: None,
+                        limit: usize::MAX,
+                        art: ui.available_width() >= pages::TIGHT,
+                    },
+                );
+            } else if !self.youtube.busy {
+                para(
+                    ui,
+                    "Open YT Sync to review individual lists and unmatched songs.",
+                );
+            }
+            return;
+        }
         if let (Some(list), Some(s)) = (
             lib.playlists.iter().find(|p| p.id == id),
             lib.synced.get(id),
         ) {
             let uri = format!("{PREFIX}{id}");
             page_title(ui, &list.title);
-            if css::active().panel == Some(POCKET_PANEL) && ui.available().width() > 310. {
+            if !is_mix(id)
+                && css::active().panel == Some(POCKET_PANEL)
+                && ui.available().width() > 310.
+            {
                 tape_banner(ui, s.tracks.len());
             }
             let head = row(ui, 38.);
@@ -517,14 +936,16 @@ impl Desk {
                 self.play_index(&list.title, &uri, &s.tracks, 0, ui.ctx.time)
             }
             if !self.youtube.busy && head.width() >= 350. {
-                if pill(
-                    ui,
-                    "refresh",
-                    sub(head, 114., 0., 104., 38.),
-                    "Sync",
-                    Some(Icon::Repeat),
-                    false,
-                ) {
+                if !is_mix(id)
+                    && pill(
+                        ui,
+                        "refresh",
+                        sub(head, 114., 0., 112., 38.),
+                        "Refresh",
+                        Some(Icon::Repeat),
+                        false,
+                    )
+                {
                     self.youtube.start(&self.jobs, Task::Sync(id.to_string()));
                 }
                 if pill(
@@ -539,7 +960,11 @@ impl Desk {
                 }
             }
             if !self.youtube.busy && head.width() < 350. {
-                match buttons(ui, &["Sync", "Remove copy"], None) {
+                match if is_mix(id) {
+                    buttons(ui, &["Remove copy"], None).map(|_| 1)
+                } else {
+                    buttons(ui, &["Refresh", "Remove copy"], None)
+                } {
                     Some(0) => self.youtube.start(&self.jobs, Task::Sync(id.to_string())),
                     Some(1) => self.youtube.start(&self.jobs, Task::Forget(id.to_string())),
                     _ => {}
@@ -547,7 +972,57 @@ impl Desk {
             }
             if self.youtube.busy {
                 setting_hint(ui, &self.youtube.message);
-        self.sync_meter(ui);
+                self.sync_meter(ui);
+            }
+            if !self.youtube.busy && s.missing() > 0 {
+                let label = if self.youtube.show_missing {
+                    "Hide unmatched".to_string()
+                } else {
+                    format!("Review {} unmatched", s.missing())
+                };
+                if buttons(ui, &[&label], None).is_some() {
+                    self.youtube.show_missing = !self.youtube.show_missing;
+                }
+                if self.youtube.show_missing {
+                    for (i, (entry, _)) in s
+                        .sources
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, (_, n))| n.is_none())
+                    {
+                        if let Some(t) = s.suggestions.get(&i) {
+                            let r = row(ui, 49.);
+                            if r.intersects(&ui.clip) {
+                                self.review_option(ui, r, id, i, entry, t, false);
+                            }
+                            continue;
+                        }
+                        let b = row(ui, 40.);
+                        if !b.intersects(&ui.clip) {
+                            continue;
+                        }
+                        text(
+                            ui,
+                            sub(b, 0., 0., b.width() - 96., 40.),
+                            &entry.title,
+                            14.,
+                            Weight::Medium,
+                            text_color(),
+                        );
+                        if pill(
+                            ui,
+                            ("yt-lookup", i),
+                            sub(b, b.width() - 88., 2., 88., 36.),
+                            "Search",
+                            None,
+                            false,
+                        ) {
+                            self.go(Route::Search(
+                                matching::query(entry).unwrap_or_else(|| entry.title.clone()),
+                            ));
+                        }
+                    }
+                }
             }
             if !s.tracks.is_empty() {
                 self.rows(
@@ -562,9 +1037,13 @@ impl Desk {
                         art: ui.available_width() >= pages::TIGHT,
                     },
                 );
-            } else {
+            } else if !self.youtube.busy {
                 para(ui, "No playable songs matched yet.")
             }
+        } else if self.youtube.busy {
+            page_title(ui, "YouTube songs");
+            setting_hint(ui, &self.youtube.message);
+            self.sync_meter(ui);
         } else if buttons(ui, &["Back to library"], None).is_some() {
             self.go(Route::library())
         }

@@ -40,6 +40,14 @@ public final class Home extends Activity {
     private YtSync ytSync;
     private List<SpotifySync.TrackItem> catalogResults = new ArrayList<>();
     private boolean catalogSearching = false;
+    private final ExecutorService searchPool = Executors.newFixedThreadPool(2);
+    private final Map<String,List<SpotifySync.TrackItem>> recentCatalog = new LinkedHashMap<>();
+    private LinearLayout results;
+    private int queryGeneration;
+    private Future<?> pendingCatalog;
+    private final Runnable searchNow = () -> {
+        if (this.activeTab == TAB_SEARCH) runSpotifyCatalogSearch(this.searchQuery);
+    };
     private String catalogMessage = "";
     private Player player;
     private Intent pendingFiles;
@@ -165,6 +173,9 @@ public final class Home extends Activity {
     protected void onPause() { handler.removeCallbacks(tick); super.onPause(); }
     protected void onDestroy() {
         if (player != null) player.notifyUI = null;
+        queryGeneration++;
+        handler.removeCallbacks(searchNow);
+        searchPool.shutdownNow();
         ioPool.shutdownNow();
         try { unbindService(link); } catch (IllegalArgumentException ignored) {}
         super.onDestroy();
@@ -964,7 +975,6 @@ public final class Home extends Activity {
                 searchQuery = searchInput.getText().toString();
                 if (player != null) player.recordSearch(searchQuery);
                 runSpotifyCatalogSearch(searchQuery);
-                renderActiveTab();
                 return true;
             }
             return false;
@@ -972,7 +982,12 @@ public final class Home extends Activity {
         searchInput.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             public void onTextChanged(CharSequence s, int start, int before, int count) {}
-            public void afterTextChanged(Editable s) { searchQuery = s.toString(); }
+            public void afterTextChanged(Editable s) {
+                searchQuery = s.toString();
+                queryGeneration++;
+                handler.removeCallbacks(searchNow);
+                handler.postDelayed(searchNow, 160);
+            }
         });
         LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
@@ -1008,8 +1023,9 @@ public final class Home extends Activity {
             for (int i = 0; i < player.recentSearches.size(); i++) {
                 String term = player.recentSearches.get(i);
                 Button chip = pillButton(term, false, () -> {
-                    searchQuery = term;
-                    renderActiveTab();
+                    searchInput.setText(term);
+                    searchInput.setSelection(term.length());
+                    runSpotifyCatalogSearch(term);
                 });
                 LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, dp(34));
@@ -1024,61 +1040,93 @@ public final class Home extends Activity {
             contentContainer.addView(hsv, hp);
         }
 
-        List<Uri> matches = filteredTracks(false, false, searchQuery);
-        contentContainer.addView(label("Local matches (" + matches.size() + ")", 15f, true, Color.WHITE));
-        if (matches.isEmpty()) {
-            contentContainer.addView(emptyCard("Search local or online",
-                "Try a track name, or jump straight to Spotify or YouTube above.", "Search"));
+        results = box(true);
+        contentContainer.addView(results);
+        renderResults();
+    }
+
+    private void renderResults() {
+        if (results == null || activeTab != TAB_SEARCH) return;
+        results.removeAllViews();
+        if (searchQuery.trim().isEmpty()) return;
+        results.addView(label("Spotify catalog", 15f, true, Color.WHITE));
+        if (!spotify.isConnected()) {
+            results.addView(pillButton("Connect Spotify", true, this::showSpotifyDialog));
         } else {
-            for (Uri uri : matches) contentContainer.addView(trackRow(uri));
+            results.addView(label(catalogSearching ? "Searching…" : catalogMessage, 12f, false, 0xbcdbf2FF));
+            for (SpotifySync.TrackItem item : catalogResults) results.addView(spotifyTrackRow(item));
         }
-
-        // Live Spotify catalog results when connected
-        LinearLayout spHead = box(false);
-        spHead.setPadding(dp(2), dp(14), dp(2), dp(6));
-        spHead.addView(label("Spotify catalog", 15f, true, Color.WHITE),
-            new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        Button spAction = pillButton(spotify.isConnected() ? "Search now" : "Connect", !spotify.isConnected(), () -> {
-            if (!spotify.isConnected()) showSpotifyDialog();
-            else {
-                searchQuery = searchInput.getText().toString();
-                runSpotifyCatalogSearch(searchQuery);
-            }
-        });
-        spHead.addView(spAction);
-        contentContainer.addView(spHead);
-
-        if (catalogSearching) {
-            contentContainer.addView(label("Searching Spotify catalog\u2026", 12.5f, false, accentColor()));
-        } else if (!catalogMessage.isEmpty()) {
-            contentContainer.addView(label(catalogMessage, 12f, false, 0xbcdbf2FF));
-        }
-        for (SpotifySync.TrackItem item : catalogResults) {
-            contentContainer.addView(spotifyTrackRow(item));
-        }
+        libraryHits(results, searchQuery);
     }
 
     private void runSpotifyCatalogSearch(String q) {
-        if (!spotify.isConnected() || q == null || q.trim().isEmpty()) return;
-        catalogSearching = true;
-        catalogMessage = "";
-        ioPool.execute(() -> {
+        handler.removeCallbacks(searchNow);
+        int generation = ++queryGeneration;
+        if (pendingCatalog != null) pendingCatalog.cancel(true);
+        String key = q.trim().toLowerCase(Locale.ROOT);
+        catalogResults = recentCatalog.getOrDefault(key, Collections.emptyList());
+        catalogSearching = spotify.isConnected() && !key.isEmpty() && !recentCatalog.containsKey(key);
+        catalogMessage = catalogResults.size() + " catalog results";
+        renderResults();
+        if (!catalogSearching) return;
+        pendingCatalog = searchPool.submit(() -> {
             try {
                 List<SpotifySync.TrackItem> found = spotify.searchCatalog(q.trim());
                 handler.post(() -> {
+                    if (generation != queryGeneration) return;
                     catalogSearching = false;
                     catalogResults = found;
+                    if (recentCatalog.size() >= 24) recentCatalog.remove(recentCatalog.keySet().iterator().next());
+                    recentCatalog.put(key, found);
                     catalogMessage = found.isEmpty() ? "No catalog matches." : found.size() + " catalog results";
-                    if (activeTab == TAB_SEARCH) renderActiveTab();
+                    renderResults();
                 });
             } catch (Exception e) {
                 handler.post(() -> {
+                    if (generation != queryGeneration) return;
                     catalogSearching = false;
-                    catalogMessage = "Spotify search failed: " + (e.getMessage() == null ? "check connection" : e.getMessage());
-                    if (activeTab == TAB_SEARCH) renderActiveTab();
+                    catalogMessage = "Spotify search unavailable. Press Search to retry.";
+                    renderResults();
                 });
             }
         });
+    }
+
+    private void libraryHits(LinearLayout area, String text) {
+        String q = text.trim().toLowerCase(Locale.ROOT);
+        if (q.isEmpty()) return;
+        String[] terms = q.split("\\s+");
+        List<YtSync.Candidate> pool = localCandidates();
+        pool.addAll(spotify.asCandidates());
+        for (YtSync.Snapshot list : ytSync.snapshots)
+            for (YtSync.MatchedRow row : list.rows) if (row.match != null) pool.add(row.match);
+        List<YtSync.Candidate> found = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        outer: for (YtSync.Candidate t : pool) {
+            if (!seen.add(t.id)) continue;
+            String meta = (t.title + " " + t.artist).toLowerCase(Locale.ROOT);
+            for (String word : terms) if (!meta.contains(word)) continue outer;
+            found.add(t);
+        }
+        area.addView(label("Library songs · " + found.size(), 15f, true, Color.WHITE));
+        showSongs(area, found, 0);
+    }
+
+    private void showSongs(LinearLayout area, List<YtSync.Candidate> tracks, int start) {
+        int end = Math.min(start + 20, tracks.size());
+        for (int i = start; i < end; i++) {
+            YtSync.Candidate t = tracks.get(i);
+            if (t.isLocal) {
+                if (player != null && player.tracks.contains(Uri.parse(t.id))) area.addView(trackRow(Uri.parse(t.id)));
+            } else {
+                area.addView(spotifyTrackRow(new SpotifySync.TrackItem(t.id,t.title,t.artist,"",t.coverUrl,0)));
+            }
+        }
+        if (end < tracks.size()) {
+            Button more = pillButton("Show more", false, () -> {});
+            more.setOnClickListener(v -> { area.removeView(more); showSongs(area, tracks, end); });
+            area.addView(more);
+        }
     }
 
     private View spotifyTrackRow(SpotifySync.TrackItem item) {
@@ -1146,7 +1194,69 @@ public final class Home extends Activity {
         return row;
     }
 
+    private void pickMix(List<YtSync.Snapshot> lists, YtSync.Snapshot first) {
+        String[] names = new String[lists.size()];
+        for (int i=0; i<names.length; i++) names[i] = lists.get(i).name;
+        new AlertDialog.Builder(this).setTitle(first == null ? "First playlist" : "Second playlist")
+            .setItems(names,(dialog,n) -> {
+                YtSync.Snapshot choice = lists.get(n);
+                if (first == null) {
+                    List<YtSync.Snapshot> others = new ArrayList<>(lists);
+                    others.remove(choice);
+                    pickMix(others, choice);
+                } else {
+                    YtSync.Snapshot mix = YtSync.blend(first, choice);
+                    ytSync.snapshots.add(0,mix);
+                    ytSync.save();
+                    renderActiveTab();
+                }
+            }).show();
+    }
+
     private void renderLibrary() {
+        EditText filter = new EditText(this);
+        filter.setHint("Library Search");
+        filter.setHintTextColor(0xb8d8efff);
+        filter.setSingleLine();
+        filter.setTextColor(Color.WHITE);
+        filter.setBackground(glassPanel(0x98,0xc8,18,0x44ffffff));
+        filter.setPadding(dp(16),dp(12),dp(16),dp(12));
+        contentContainer.addView(filter);
+        LinearLayout matches = box(true);
+        contentContainer.addView(matches);
+        filter.addTextChangedListener(new TextWatcher() {
+            final Runnable update = () -> {
+                matches.removeAllViews();
+                libraryHits(matches, filter.getText().toString());
+            };
+            public void beforeTextChanged(CharSequence s,int start,int count,int after) {}
+            public void onTextChanged(CharSequence s,int start,int before,int count) {}
+            public void afterTextChanged(Editable s) {
+                handler.removeCallbacks(update);
+                handler.postDelayed(update,100);
+            }
+        });
+        List<YtSync.Snapshot> lists = new ArrayList<>(ytSync.snapshots);
+        List<YtSync.Snapshot> mixable = new ArrayList<>(lists);
+        mixable.removeIf(l -> l.matchedCount() == 0);
+        if (mixable.size() >= 2) {
+            contentContainer.addView(pillButton("Mix two playlists",true,() -> pickMix(mixable,null)));
+        }
+        for (YtSync.Snapshot list : lists) {
+            contentContainer.addView(pillButton(list.name + " · " + list.matchedCount(),false,() -> {
+                ScrollView scroll = new ScrollView(this);
+                LinearLayout area = box(true);
+                scroll.addView(area);
+                List<YtSync.Candidate> songs = new ArrayList<>();
+                for (YtSync.MatchedRow r : list.rows) if (r.match != null) songs.add(r.match);
+                showSongs(area,songs,0);
+                AlertDialog.Builder actions = new AlertDialog.Builder(this).setTitle(list.name)
+                    .setView(scroll).setNegativeButton("Done", null);
+                if (!list.id.startsWith("mix-")) actions.setPositiveButton("Refresh", (dialog, which) ->
+                    refreshYoutube(list.id.startsWith("manual-") ? null : list.id, "", list));
+                actions.show();
+            }));
+        }
         String[] rows = {"Favorites", "Local Tracks", "Recently Played", "Spotify Sync", "YT Sync", "Import Audio Files"};
         String[] icons = {"Heart", "Music", "Clock", "Star", "Wave", "Plus"};
         String[] counts = {
@@ -1529,7 +1639,10 @@ public final class Home extends Activity {
         if (spotify.isConnected()) {
             b.setNeutralButton("Disconnect", (d, w) -> {
                 spotify.disconnect();
-                catalogResults.clear();
+                queryGeneration++;
+                recentCatalog.clear();
+                catalogResults = Collections.emptyList();
+                catalogSearching = false;
                 renderActiveTab();
             });
             b.setPositiveButton("Sync now", (d, w) -> {
@@ -1605,34 +1718,96 @@ public final class Home extends Activity {
                 String apiKey = keyInput.getText().toString().trim();
                 ytSync.setApiKey(apiKey);
                 if (raw.isEmpty()) return;
-                List<YtSync.Candidate> pool = new ArrayList<>();
-                pool.addAll(localCandidates());
-                pool.addAll(spotify.asCandidates());
-
-                String plId = YtSync.extractPlaylistId(raw);
-                if (plId != null && apiKey.isEmpty()) {
-                    Toast.makeText(this, "Enter a YouTube API key or paste song titles instead.", Toast.LENGTH_LONG).show();
-                    return;
-                }
-                Toast.makeText(this, "Checking songs…", Toast.LENGTH_SHORT).show();
-                ioPool.execute(() -> {
-                    try {
-                        boolean manual = plId == null;
-                        List<YtSync.Entry> entries = manual ? YtSync.parseLines(raw)
-                            : YtSync.fetchPlaylistItems(plId, apiKey);
-                        String id = manual ? "manual-" + System.currentTimeMillis() : plId;
-                        String name = manual ? "Imported list" : "YT " + plId.substring(0, Math.min(8, plId.length()));
-                        YtSync.Snapshot snap = ytSync.syncEntries(id, name, entries, pool);
-                        String msg = snap == null ? ytSync.lastMessage
-                            : snap.matchedCount() + " matched, " + snap.missingCount() + " missing";
-                        handler.post(() -> {
-                            Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
-                            renderActiveTab();
-                        });
-                    } catch (Exception e) {
-                        handler.post(() -> Toast.makeText(this, "YouTube sync failed. Check access and retry.", Toast.LENGTH_LONG).show());
-                    }
-                });
+                refreshYoutube(YtSync.extractPlaylistId(raw), raw, null);
             }).show();
+    }
+
+    private final Set<String> refreshing = new HashSet<>();
+
+    private void refreshYoutube(String plId, String raw, YtSync.Snapshot previous) {
+        String apiKey = ytSync.getApiKey();
+        if (plId != null && apiKey.isEmpty()) {
+            Toast.makeText(this, "Enter a YouTube API key or paste song titles instead.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        String id = previous != null ? previous.id : plId != null ? plId : "manual-" + System.currentTimeMillis();
+        if (!refreshing.add(id)) return;
+        String name = previous != null ? previous.name : plId == null ? "Imported list"
+            : "YT " + plId.substring(0, Math.min(8, plId.length()));
+        List<YtSync.Candidate> pool = new ArrayList<>(localCandidates());
+        Toast.makeText(this, "Checking songs…", Toast.LENGTH_SHORT).show();
+        ioPool.execute(() -> {
+            try {
+                List<YtSync.Entry> entries = new ArrayList<>();
+                if (plId != null) entries = YtSync.fetchPlaylistItems(plId, apiKey);
+                else if (previous == null) entries = YtSync.parseLines(raw);
+                else for (YtSync.MatchedRow r : previous.rows) entries.add(r.entry);
+                pool.addAll(spotify.asCandidates());
+                Set<String> existing = new HashSet<>();
+                for (YtSync.Snapshot saved : ytSync.snapshots)
+                    for (YtSync.MatchedRow r : saved.rows) {
+                        if (r.match != null && !r.match.isLocal) pool.add(r.match);
+                        if (r.match != null && saved.id.equals(id)) existing.add(r.entry.id);
+                    }
+                if (spotify.isConnected()) {
+                    List<YtSync.Entry> missing = new ArrayList<>();
+                    for (YtSync.Entry e : entries) if (!existing.contains(e.id)) missing.add(e);
+                    if (!missing.isEmpty()) findMissing(missing, pool);
+                }
+                YtSync.Snapshot snap = ytSync.syncEntries(id, name, entries, pool);
+                String msg = snap == null ? ytSync.lastMessage
+                    : snap.matchedCount() + " matched, " + snap.missingCount() + " missing";
+                handler.post(() -> {
+                    Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
+                    renderActiveTab();
+                });
+            } catch (Exception e) {
+                handler.post(() -> Toast.makeText(this, "YouTube sync failed. Check access and retry.", Toast.LENGTH_LONG).show());
+            } finally {
+                handler.post(() -> refreshing.remove(id));
+            }
+        });
+    }
+
+    // Only send unresolved queries. Stop new lookups on an API error, and
+    // retain the local results when offline or rate limited.
+    private void findMissing(List<YtSync.Entry> entries, List<YtSync.Candidate> pool) {
+        Set<String> unique = new LinkedHashSet<>();
+        for (YtSync.MatchedRow r : YtSync.learnMatches(entries, pool, ytSync.snapshots)) {
+            if (r.match == null) {
+                String q = YtSync.buildQuery(r.entry);
+                if (q != null) unique.add(q);
+            }
+        }
+        if (unique.isEmpty()) return;
+        ConcurrentLinkedQueue<String> queries = new ConcurrentLinkedQueue<>(unique);
+        ExecutorService workers = Executors.newFixedThreadPool(3);
+        List<Future<?>> jobs = new ArrayList<>();
+        Set<String> known = new HashSet<>();
+        for (YtSync.Candidate t : pool) known.add(t.id);
+        try {
+            for (int i=0; i<3; i++) jobs.add(workers.submit(() -> {
+                String q;
+                while (!Thread.currentThread().isInterrupted() && spotify.isConnected()
+                        && (q = queries.poll()) != null) {
+                    try {
+                        List<SpotifySync.TrackItem> songs = spotify.searchCatalog(q);
+                        synchronized (pool) {
+                            for (SpotifySync.TrackItem t : songs)
+                                if (t.uri.startsWith("spotify:track:") && known.add(t.uri))
+                                    pool.add(new YtSync.Candidate(t.uri, t.title, t.artist, t.coverUrl, false, true));
+                        }
+                    } catch (Exception unavailable) { queries.clear(); break; }
+                }
+            }));
+            for (Future<?> job : jobs) job.get();
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new CancellationException();
+        } catch (ExecutionException failure) {
+            throw new IllegalStateException(failure);
+        } finally {
+            workers.shutdownNow();
+        }
     }
 }

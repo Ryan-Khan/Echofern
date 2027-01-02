@@ -948,7 +948,7 @@ impl Desk {
     }
     /// The search field of the library alone.
     pub fn library_field(&mut self, ui: &mut Ui, a: Rect) {
-        let r = ui.in_rect("library-find", a, |ui| ui.add(TextEdit::new(&mut self.v.library_query).search().hint(tr("Name or creator")).width(a.width())));
+        let r = ui.in_rect("library-find", a, |ui| ui.add(TextEdit::new(&mut self.v.library_query).search().hint(tr("Library Search")).width(a.width())));
         ui.ctx.access_label(r.id, tr("Library search"));
         if std::mem::take(&mut self.v.library_focus) {
             ui.ctx.set_focus(Some(r.id))

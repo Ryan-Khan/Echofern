@@ -4,8 +4,24 @@ use super::*;
 impl Desk {
     pub(super) fn handle(&mut self, ctx: &mut Context, event: Event) {
         match event {
-            Event::YouTube(update) => {
-                if matches!(&update,youtube::Update::Done(Ok(_))) { self.v.found=Default::default(); }
+            Event::YouTube(job, update) => {
+                // A manual import can supersede an automatic refresh mid-page.
+                if !self.youtube.accepts(job) {
+                    return;
+                }
+                if matches!(&update, youtube::Update::Preview(_) | youtube::Update::Done(Ok(_))) {
+                    self.v.instant_songs = None;
+                    self.v.found = Default::default();
+                }
+                if !self.youtube.picker && !self.youtube.silent {
+                    if let youtube::Update::Done(result) = &update {
+                        let message = match result {
+                            Ok((_, message)) => message.as_str(),
+                            Err(error) => *error,
+                        };
+                        ctx.toast(Some(Icon::Desktop), message);
+                    }
+                }
                 self.youtube.receive(update);
             },
             Event::Outputs(list) => self.v.outputs = Some(list),
@@ -613,6 +629,7 @@ impl Desk {
         }
         let library = matches!(r, Route::Library(_));
         let redirect = self.check_song_release_redirect(&r, &page);
+        self.v.instant_songs = None;
         self.pages.insert(r.clone(), page);
         self.touch_page(&r);
         self.evict_pages();

@@ -25,7 +25,7 @@ if [[ -z "${ECHOFERN_KEYSTORE:-}" ]]; then
     keytool -genkeypair -keystore "$ECHOFERN_KEYSTORE" -alias echofern -storepass:env ECHOFERN_STORE_PASS -dname "CN=Echofern Preview" -keyalg RSA -keysize 2048 -validity 365
     name=Echofern-preview
 else
-    name=Echofern-0.11.3-Android
+    name=Echofern-0.11.4-Android
 fi
 "$tools/apksigner" sign --ks "$ECHOFERN_KEYSTORE" --ks-pass env:ECHOFERN_STORE_PASS --out "$out/$name.apk" "$temp/aligned.apk"
 "$tools/apksigner" verify --verbose --print-certs "$out/$name.apk"

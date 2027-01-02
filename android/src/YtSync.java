@@ -25,7 +25,7 @@ final class YtSync {
 
     static final String[] VARIANT_TOKENS = {
         "live", "cover", "karaoke", "acoustic", "remix",
-        "instrumental", "slowed", "sped", "extended", "edit"
+        "instrumental", "slowed", "sped", "extended", "edit", "nightcore", "mashup", "reverb", "unplugged"
     };
 
     static List<Entry> filterMusicOnly(List<Entry> items) {
@@ -117,7 +117,7 @@ final class YtSync {
         load();
     }
 
-    // Extract clean alphanumeric tokens, dropping noise words (exact mirror of matching.rs)
+    // Extract clean alphanumeric tokens, dropping noise words
     static List<String> tokens(String text) {
         List<String> out = new ArrayList<>();
         if (text == null) return out;
@@ -155,10 +155,29 @@ final class YtSync {
         return text.endsWith(suffix) ? text.substring(0, text.length() - suffix.length()) : text;
     }
 
-    // Build normalized search query (160 char limit, exact mirror of matching.rs)
+    static String headline(String text) {
+        text = text.replaceFirst("(?i)\\s+(?:song by |edit audio).*","")
+            .replaceFirst("(?i)\\s*\\([^)]*\\)\\s*:\\s+.*","");
+        return text.split("(?i)\\s*[|｜]|\\s+[\\[(]?(?:official|feat\\.?|ft\\.?|music video|from \\x22)\\s+", 2)[0]
+            .replaceFirst("(?i)\\s*[\\[(](official|music video|lyrics?|audio).*", "").trim();
+    }
+
+    static String baseTitle(String text) {
+        return text.split("(?i) (?:\\(|- )(?:from |feat\\.? |with )", 2)[0];
+    }
+
+    static boolean compatible(List<String> title, String track) {
+        List<String> song = tokens(track);
+        for (String v : VARIANT_TOKENS) if (title.contains(v) != song.contains(v)) return false;
+        return !title.contains("unplg") || song.contains("unplugged");
+    }
+
+    // Build normalized search query (160 char limit)
     static String buildQuery(Entry item) {
         List<String> words = validTitle(item);
         if (words == null) return null;
+        List<String> head = tokens(headline(item.title));
+        if (!head.isEmpty()) words = head;
         if (item.channel.endsWith(" - Topic")) {
             String artist = stripSuffix(item.channel, " - Topic");
             List<String> prefix = tokens(artist);
@@ -180,7 +199,7 @@ final class YtSync {
         return q;
     }
 
-    // Choose best matching Candidate with strict artist + variant parity scoring (exact mirror of matching.rs)
+    // Choose best matching Candidate with strict artist + variant parity scoring
     static MatchedRow chooseBest(Entry item, List<Candidate> candidates) {
         List<String> title = validTitle(item);
         if (title == null) return new MatchedRow(item, null, 0);
@@ -192,7 +211,7 @@ final class YtSync {
 
         for (Candidate c : candidates) {
             if (!c.playable) continue;
-            List<String> song = tokens(c.title);
+            List<String> song = tokens(baseTitle(c.title));
             if (song.isEmpty()) continue;
             boolean allSongInTitle = true;
             for (String w : song) {
@@ -200,7 +219,7 @@ final class YtSync {
             }
             if (!allSongInTitle) continue;
 
-            List<String> artist = tokens(c.artist);
+            List<String> artist = tokens(c.artist.split(",", 2)[0]);
             boolean named = false;
             boolean inChannel = false;
             if (!artist.isEmpty()) {
@@ -208,20 +227,14 @@ final class YtSync {
                 for (String w : artist) if (!title.contains(w)) { named = false; break; }
                 inChannel = true;
                 for (String w : artist) if (!channel.contains(w)) { inChannel = false; break; }
+                named |= title.contains(String.join("", artist));
                 if (!named && !inChannel) continue;
             } else if (!c.isLocal) {
                 continue;
             }
 
             // Reject variant mismatches (live, remix, slowed, acoustic, etc.)
-            boolean variantMismatch = false;
-            for (String v : VARIANT_TOKENS) {
-                if (title.contains(v) != song.contains(v)) {
-                    variantMismatch = true;
-                    break;
-                }
-            }
-            if (variantMismatch) continue;
+            if (!compatible(title, c.title)) continue;
 
             int other = 0;
             int meaningfulOther = 0;
@@ -243,7 +256,7 @@ final class YtSync {
                     + (other == 0 ? 2 : 0)
                     + (song.equals(title) ? 1 : 0)
                     + (c.isLocal ? 3 : 0);
-            } else if (meaningfulOther <= 2) {
+            } else if (meaningfulOther <= 2 || (named && tokens(headline(item.title)).equals(song))) {
                 // Fallback: match by song name + singer even with extra YouTube tags
                 rank = 10 * song.size() + (named ? 4 : 0) + (c.isLocal ? 3 : 0);
             } else {
@@ -341,7 +354,7 @@ final class YtSync {
             Candidate c = pool.get(i);
             if (!c.playable) continue;
             String key = "";
-            for (String word : tokens(c.title)) if (word.length() > key.length()) key = word;
+            for (String word : tokens(baseTitle(c.title))) if (word.length() > key.length()) key = word;
             if (!key.isEmpty()) index.computeIfAbsent(key, k -> new ArrayList<>()).add(i);
         }
         Map<List<String>, MatchedRow> memo = new HashMap<>();
@@ -364,11 +377,136 @@ final class YtSync {
                 List<Candidate> subset = new ArrayList<>(hits.size());
                 for (int i : hits) subset.add(pool.get(i));
                 row = chooseBest(e, subset);
+                if (row.match == null) {
+                    String original = e.title.replaceFirst("(?i)\\s*[\\[(][^\\])]*\\bedit[\\])]\\s*$", "");
+                    if (!original.equals(e.title) && Collections.disjoint(tokens(e.title),
+                            Arrays.asList("remix","karaoke","live","cover","slowed","reverb","mashup","sped"))) {
+                        MatchedRow studio = chooseBest(new Entry(e.id, original, e.channel), subset);
+                        if (studio.match != null) row = new MatchedRow(e, studio.match, studio.score);
+                    }
+                }
                 memo.put(key, row);
             }
             rows.add(new MatchedRow(e, row.match, row.score));
         }
         return rows;
+    }
+
+    static Snapshot blend(Snapshot first, Snapshot second) {
+        Snapshot mix = new Snapshot("mix-" + UUID.randomUUID(), first.name + " + " + second.name,
+            System.currentTimeMillis());
+        Set<String> seen = new HashSet<>();
+        Iterator<MatchedRow> a = first.rows.iterator(), b = second.rows.iterator();
+        while (a.hasNext() || b.hasNext()) {
+            for (Iterator<MatchedRow> it : Arrays.asList(a,b)) {
+                while (it.hasNext()) {
+                    MatchedRow row = it.next();
+                    if (row.match != null && row.match.playable && seen.add(row.match.id)) {
+                        mix.rows.add(row);
+                        break;
+                    }
+                }
+            }
+        }
+        return mix;
+    }
+
+    private static String compact(String s) { return String.join("", tokens(s)); }
+
+    private static Set<String> grams(String s) {
+        Set<String> pairs = new HashSet<>();
+        if (s.length() == 1) pairs.add(s);
+        for (int i = 1; i < s.length(); i++) pairs.add(s.substring(i-1,i+1));
+        return pairs;
+    }
+
+    // A small nearest-neighbour model. Distinct previously identified songs
+    // supply evidence about a channel, repeated copies supply no extra votes.
+    static List<MatchedRow> learnMatches(List<Entry> entries, List<Candidate> songs, List<Snapshot> history) {
+        List<MatchedRow> rows = matchEntries(entries, songs);
+        if (rows.stream().allMatch(r -> r.match != null)) return rows;
+        Map<String,Map<String,Set<String>>> votes = new HashMap<>();
+        List<MatchedRow> examples = new ArrayList<>(rows);
+        for (Snapshot list : history) if (!list.id.startsWith("mix-")) examples.addAll(list.rows);
+        for (MatchedRow row : examples) {
+            if (row.match == null || row.entry.channel.isEmpty() || row.entry.id.startsWith("line-")) continue;
+            String artist = compact(row.match.artist.split(",",2)[0]);
+            votes.computeIfAbsent(compact(row.entry.channel), k -> new HashMap<>())
+                .computeIfAbsent(artist, k -> new HashSet<>()).add(row.match.id);
+        }
+        Map<String,List<String>> postings = new HashMap<>();
+        Map<String,List<Candidate>> byTitle = new HashMap<>();
+        for (Candidate song : songs) {
+            if (!song.playable) continue;
+            String title = compact(baseTitle(song.title));
+            if (title.isEmpty()) continue;
+            if (!byTitle.containsKey(title))
+                for (String gram : grams(title))
+                    postings.computeIfAbsent(gram, k -> new ArrayList<>()).add(title);
+            byTitle.computeIfAbsent(title, k -> new ArrayList<>()).add(song);
+        }
+        for (int i=0; i<rows.size(); i++) {
+            if (rows.get(i).match != null) continue;
+            Entry e = rows.get(i).entry;
+            List<String> words = validTitle(e);
+            if (words == null) continue;
+            String channel = compact(e.channel);
+            Map<String,Set<String>> prior = votes.getOrDefault(channel, Collections.emptyMap());
+            String winner = "";
+            int best = 0, second = 0;
+            Candidate pick = null;
+            for (String part : headline(e.title).split("\\s+[-–—]\\s+", 2)) {
+                String text = compact(part);
+                Set<String> pairs = grams(text);
+                Map<String,Integer> counts = new HashMap<>();
+                for (String gram : pairs)
+                    for (String title : postings.getOrDefault(gram, Collections.emptyList()))
+                        counts.merge(title, 1, Integer::sum);
+                for (Map.Entry<String,Integer> hit : counts.entrySet()) {
+                    String title = hit.getKey();
+                    boolean exact = title.equals(text);
+                    if (!exact && (text.length() < 6 || hit.getValue()*100 < pairs.size()*78)) continue;
+                    int similarity = exact ? 100 : 200*hit.getValue()/(pairs.size()+grams(title).size());
+                    if (similarity < 88 || (!exact && !title.replaceAll("\\D","").equals(text.replaceAll("\\D","")))) continue;
+                    for (Candidate song : byTitle.get(title)) {
+                        String artist = compact(song.artist.split(",",2)[0]);
+                        if (artist.isEmpty() || !compatible(words, song.title)) continue;
+                        boolean named = channel.equals(artist) || channel.equals(artist+"topic")
+                            || channel.equals(artist+"vevo") || words.contains(artist)
+                            || words.containsAll(tokens(song.artist.split(",",2)[0]));
+                        int support = prior.getOrDefault(artist, Collections.emptySet()).size();
+                        if (!named && (!exact || support < 2 || prior.size() != 1)) continue;
+                        int rank = similarity + (named ? 20 : 0);
+                        String key = title + "/" + artist;
+                        if (rank > best) {
+                            if (!key.equals(winner)) second = best;
+                            best = rank;
+                            pick = song;
+                            winner = key;
+                        } else if (!key.equals(winner)) second = Math.max(second, rank);
+                    }
+                }
+            }
+            if (pick != null && best >= second + 8) rows.set(i, new MatchedRow(e, pick, best));
+        }
+        return rows;
+    }
+
+    static List<MatchedRow> mergeRows(List<MatchedRow> saved, List<MatchedRow> fresh) {
+        Set<String> videos = new HashSet<>(), ids = new HashSet<>(), recordings = new HashSet<>();
+        List<MatchedRow> result = new ArrayList<>();
+        for (List<MatchedRow> rows : Arrays.asList(saved, fresh)) {
+            for (MatchedRow r : rows) {
+                Candidate c = r.match;
+                if (c == null || !c.playable || !videos.add(r.entry.id) || !ids.add(c.id)) continue;
+                String title = compact(c.title), artist = compact(c.artist);
+                if (!title.isEmpty() && !artist.isEmpty() && !recordings.add(title + "/" + artist)) continue;
+                result.add(r);
+            }
+        }
+        for (MatchedRow r : fresh)
+            if (r.match == null && videos.add(r.entry.id)) result.add(r);
+        return result;
     }
 
     synchronized Snapshot syncEntries(String id, String name, List<Entry> entries, List<Candidate> pool) {
@@ -378,7 +516,9 @@ final class YtSync {
             return null;
         }
         Snapshot snap = new Snapshot(id, name, System.currentTimeMillis());
-        snap.rows.addAll(matchEntries(musicOnly, pool));
+        List<MatchedRow> saved = Collections.emptyList();
+        for (Snapshot old : snapshots) if (id.equals(old.id)) saved = old.rows;
+        snap.rows.addAll(mergeRows(saved, learnMatches(musicOnly, pool, snapshots)));
         snapshots.removeIf(s -> s.id.equals(id));
         snapshots.add(0, snap);
         int skippedJunk = entries.size() - musicOnly.size();
@@ -399,7 +539,7 @@ final class YtSync {
         prefs.edit().putBoolean("paused", p).apply();
     }
 
-    void save() {
+    synchronized void save() {
         JSONArray arr = new JSONArray();
         try {
             for (Snapshot s : snapshots) {

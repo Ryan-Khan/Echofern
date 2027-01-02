@@ -1,7 +1,7 @@
-# Echofern 0.11.3
+# Echofern 0.11.4
 
-- Desktop YT Sync checks your liked videos and owned playlists for songs. Use **Paste playlist link** for other accessible playlists. Continue with Google uses the built-in desktop client. Google may restrict access to approved test accounts.
-- Playlist reads overlap, video details are batched, and repeated songs share Spotify searches. Refreshes reuse previous matches. If a playlist fails to load, its last successful copy stays in your library.
-- Android preview now reads all pages of Spotify likes and playlist names. Matching pasted titles and public YouTube playlists runs in the background against local music and synced likes.
+- Refresh a YouTube playlist to keep saved songs, add new matches and skip repeat recordings. Echofern automatically includes suggested matches.
+- Search your library while Spotify results load. Mix two playlists into a new local playlist.
+- Preview a pasted playlist on desktop. Android can also check saved playlists again and search Spotify for missing songs.
 
 Linux users can choose the x86-64 Debian package or portable archive. Automatic updates at ~/.local/bin/echofern take effect on restart. Other Linux installs and Android APKs need manual updates. Windows includes a portable EXE. The universal Mac app is ad-hoc signed and has not been notarized.

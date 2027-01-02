@@ -30,6 +30,48 @@ public final class MatcherTest {
                 if (row.match != full.match || row.score != full.score) throw new AssertionError("ranking " + i);
             }
         }
+        Entry noisy = new Entry("x", "Aurora – Northern Lights (Official Music Video) | Film credits", "Label");
+        Candidate northern = new Candidate("n", "Northern Lights (From Film)", "Aurora", "", false, true);
+        if (!buildQuery(noisy).equals("aurora northern lights")) throw new AssertionError("clean query");
+        if (chooseBest(noisy, Arrays.asList(northern)).match != northern) throw new AssertionError("credits");
+
+        Snapshot a = new Snapshot("a","A",0), b = new Snapshot("b","B",0);
+        a.rows.add(results.get(0));
+        a.rows.add(results.get(1));
+        b.rows.add(results.get(0));
+        b.rows.add(results.get(1003));
+        b.rows.add(results.get(2));
+        Snapshot mix = blend(a,b);
+        if (mix.rows.size()!=3 || mix.rows.get(1).match != songs.get(2) || mix.rows.get(2).match != songs.get(1))
+            throw new AssertionError("alternating unique mix");
+
+        List<Entry> queries = Arrays.asList(
+            new Entry("typo", "Northern Lightss", "Aurora - Topic"),
+            new Entry("variant", "Northern Lightss Remix", "Aurora"),
+            new Entry("num", "A Signal9999", "Iris"),
+            new Entry("unknown", "Northern Lights", "Another artist"));
+        List<MatchedRow> fuzzy = learnMatches(queries, Arrays.asList(northern,songs.get(999)), Collections.emptyList());
+        if (fuzzy.get(0).match != northern || fuzzy.subList(1,4).stream().anyMatch(r -> r.match != null))
+            throw new AssertionError("fuzzy guards");
+
+        Snapshot past = new Snapshot("past", "Past songs",0);
+        for (int i=0;i<2;i++)
+            past.rows.add(new MatchedRow(new Entry("h"+i, "Iris - A Signal"+i, "Record label"), songs.get(i), 100));
+        List<Entry> future = Arrays.asList(new Entry("new", "A Signal3", "Record label"));
+        if (learnMatches(future,songs,Arrays.asList(past)).get(0).match != songs.get(3))
+            throw new AssertionError("channel history");
+        past.rows.remove(1);
+        if (learnMatches(future,songs,Arrays.asList(past,past)).get(0).match != null)
+            throw new AssertionError("duplicate votes");
+        List<MatchedRow> old = Arrays.asList(results.get(0), new MatchedRow(entries.get(1),null,0));
+        List<MatchedRow> incoming = Arrays.asList(results.get(1),results.get(1),
+            new MatchedRow(new Entry("reissue","A Signal0","Iris"),songs.get(1001),100));
+        List<MatchedRow> refreshed = mergeRows(old, incoming);
+        if (refreshed.size()!=2 || mergeRows(refreshed,incoming).size()!=2
+                || refreshed.get(1).match != songs.get(1)) throw new AssertionError("refresh");
+        Entry edit = new Entry("fan","Iris - A Signal1 (after dark edit)","Label");
+        if (matchEntries(Arrays.asList(edit),songs).get(0).match != songs.get(1))
+            throw new AssertionError("edit fallback");
         System.out.println(results.size() + " rows passed");
     }
 }

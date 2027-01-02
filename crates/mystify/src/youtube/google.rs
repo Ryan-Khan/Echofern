@@ -212,7 +212,14 @@ where
 }
 
 #[derive(Deserialize)]
+struct PageInfo {
+    #[serde(rename = "totalResults")]
+    total: usize,
+}
+#[derive(Deserialize)]
 struct Batch {
+    #[serde(rename = "pageInfo")]
+    info: Option<PageInfo>,
     items: Vec<Item>,
     #[serde(rename = "nextPageToken")]
     next: Option<String>,
@@ -279,17 +286,66 @@ pub(super) async fn list(
     token: &str,
     playlist: Option<&str>,
 ) -> Result<Vec<Entry>> {
+    let mut out = Vec::new();
+    pages(client, token, playlist, |page, _| out.extend(page)).await?;
+    Ok(out)
+}
+
+// A generated Mix can return overlapping windows and a cursor cycle.
+// Keep the first appearance of each video in a Mix only. Listener-created
+// playlists are ordered lists where repeating a song can be intentional.
+#[derive(Default)]
+struct Pagination {
+    cursors: HashSet<String>,
+    mix_videos: Option<HashSet<String>>,
+}
+
+impl Pagination {
+    fn new(id: Option<&str>) -> Self {
+        Self {
+            mix_videos: id.filter(|id| id.starts_with("RD")).map(|_| HashSet::new()),
+            ..Default::default()
+        }
+    }
+
+    fn advance(&mut self, page: &mut Vec<Entry>, next: Option<String>) -> Result<Option<String>> {
+        if let Some(seen) = &mut self.mix_videos {
+            page.retain(|e| !e.id.is_empty() && seen.insert(e.id.clone()));
+            if page.is_empty() {
+                return Ok(None);
+            }
+        }
+        let Some(cursor) = next.filter(|s| !s.is_empty()) else {
+            return Ok(None);
+        };
+        if self.cursors.insert(cursor.clone()) {
+            return Ok(Some(cursor));
+        }
+        if self.mix_videos.is_some() {
+            return Ok(None);
+        }
+        Err("YouTube repeated a page. Try again later.")
+    }
+}
+
+// Publish each page before asking for the next cursor. In particular, a large
+// Liked Music list must never hold up the first playable song.
+pub(super) async fn pages(
+    client: &Client,
+    token: &str,
+    playlist: Option<&str>,
+    mut publish: impl FnMut(Vec<Entry>, usize),
+) -> Result<()> {
     let (endpoint, filter) = match playlist {
         None => ("playlists", ("mine", "true")),
         Some(id) => ("playlistItems", ("playlistId", id)),
     };
     let fields = if playlist.is_some() {
-        "nextPageToken,items(id,snippet(title,videoOwnerChannelTitle,resourceId/videoId))"
+        "nextPageToken,pageInfo/totalResults,items(id,snippet(title,videoOwnerChannelTitle,resourceId/videoId))"
     } else {
         "nextPageToken,items(id,snippet(title))"
     };
-    let mut out = vec![];
-    let mut pages = HashSet::new();
+    let mut pages = Pagination::new(playlist);
     let mut cursor = String::new();
     loop {
         let mut req = client
@@ -316,6 +372,7 @@ pub(super) async fn list(
             .json()
             .await
             .map_err(|_| "Could not read YouTube’s playlist response.")?;
+        let mut out = Vec::with_capacity(batch.items.len());
         for item in batch.items {
             let snippet = item.snippet;
             let id = if playlist.is_some() {
@@ -332,12 +389,11 @@ pub(super) async fn list(
                 channel: snippet.video_owner_channel_title.unwrap_or_default(),
             })
         }
-        let Some(next) = batch.next.filter(|v| !v.is_empty()) else {
-            return Ok(out);
+        let next = pages.advance(&mut out, batch.next)?;
+        publish(out, batch.info.map_or(0, |info| info.total));
+        let Some(next) = next else {
+            return Ok(());
         };
-        if !pages.insert(next.clone()) {
-            return Err("YouTube repeated a page. Try again later.");
-        }
         cursor = next;
     }
 }
@@ -357,9 +413,9 @@ struct VideoSnippet {
     category_id: Option<String>,
 }
 
-/// Batch-check YouTube video IDs (50 per API call, 8 concurrent) and return only
+/// Batch-check YouTube video IDs (50 per API call) and return only
 /// the IDs in category "10" (Music). Drops memes, gaming, shorts, tech, vlogs, etc.
-/// before touching Spotify — 50x-100x faster on large Liked Music ("LL") lists.
+/// before touching Spotify.
 /// A failed request is never an empty batch. Omitted (private) videos
 /// have no durable category and will be checked on the next scan.
 pub(super) async fn categories(
@@ -394,12 +450,48 @@ pub(super) async fn categories(
 mod tests {
     use super::*;
     #[test]
+    fn overlapping_mix_ends_once_without_losing_the_last_new_song() {
+        let songs = |ids: &[&str]| {
+            ids.iter()
+                .map(|id| Entry {
+                    id: id.to_string(),
+                    title: id.to_string(),
+                    channel: String::new(),
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut mix = Pagination::new(Some("RDexample"));
+        let next = || Some("cursor".to_owned());
+        assert_eq!(
+            mix.advance(&mut songs(&["a", "b"]), next()).unwrap(),
+            next()
+        );
+        let mut more = songs(&["b", "c", "c"]);
+        assert!(mix.advance(&mut more, next()).unwrap().is_none());
+        assert_eq!(more.len(), 1);
+        assert_eq!(more[0].id, "c");
+        let mut normal = Pagination::new(Some("PLexample"));
+        let mut repeated = songs(&["a", "a"]);
+        assert_eq!(normal.advance(&mut repeated, next()).unwrap(), next());
+        assert_eq!(repeated.len(), 2);
+        assert!(normal.advance(&mut repeated, next()).is_err());
+    }
+
+    #[test]
     fn accepts_only_youtube_playlist_links() {
         assert_eq!(
             playlist_id("https://music.youtube.com/watch?v=q&list=PL_23-1").as_deref(),
             Some("PL_23-1")
         );
         for input in [
+            " https://www.youtube.com/playlist?list=PL_X-7&si=share ",
+            "https://youtu.be/video?si=foo&list=PL_X-7",
+            "https://music.youtube.com/playlist?list=PL_X-7",
+        ] {
+            assert_eq!(playlist_id(input).as_deref(), Some("PL_X-7"));
+        }
+        for input in [
+            "https://youtube.com.bad.example/?list=PL123",
             "https://other.invalid/?list=PL123",
             "https://youtube.com/?list=%26bad",
             "clipboard text",

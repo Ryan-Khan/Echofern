@@ -32,7 +32,7 @@ pub enum ExportOutcome {
 }
 
 pub enum Event {
-    YouTube(youtube::Update),
+    YouTube(tokio::task::Id, youtube::Update),
     Outputs(Vec<(String, String)>),
     Account(String, String),
     Saved(String, u64, bool),

@@ -1269,7 +1269,10 @@ impl Desk {
         }
         if r.changed {
             self.v.search_history_open = false;
-            self.v.search_at = Some(ui.ctx.time + 0.31)
+            // Schedule the search even when the window is idle between keystrokes.
+            let delay = if self.v.query.trim().chars().count() < 2 { 260 } else { 135 };
+            self.v.search_at = Some(ui.ctx.time + delay as f64 / 1000.);
+            ui.ctx.request_repaint_after(Duration::from_millis(delay))
         }
         let submit = submit && r.focused;
         if !submit && self.v.search_at.is_none_or(|at| ui.ctx.time < at) {

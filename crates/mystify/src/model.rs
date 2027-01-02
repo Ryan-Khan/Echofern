@@ -1918,6 +1918,7 @@ pub struct View {
     pub entered: f64,
     pub query: String,
     pub search_at: Option<f64>,
+    pub instant_songs: Option<(String, std::sync::mpsc::Receiver<Vec<Track>>, Arc<Vec<Track>>)>,
     pub focus_search: bool,
     /// Some text field has the keyboard, so letters are not shortcuts.
     pub editing: bool,
