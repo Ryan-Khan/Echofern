@@ -425,14 +425,17 @@ impl Desk {
         }
         setting_hint(ui, &self.youtube.message);
         self.sync_meter(ui);
-        setting_hint(
-            ui,
-            "Sync now scans your YouTube library + Liked Music and imports only music playlists & songs.",
-        );
-        setting_hint(
-            ui,
-            "Tip: To include YouTube Mixes (My Mix, Supermix), open the Mix on YouTube, click Save to Library, then tap Sync now.",
-        );
+        setting_hint(ui, "Sync now checks your playlists and Liked Music. For a playlist saved from another channel, copy its YouTube link first.");
+        if !self.youtube.busy && !self.youtube.confirm
+            && buttons(ui, &["Paste playlist link"], None) == Some(0)
+        {
+            if let Some(id) = ui.ctx.clipboard_text().as_deref().and_then(google::playlist_id) {
+                self.youtube.start(&self.jobs, Task::Import(id));
+                self.youtube.picker = false;
+            } else {
+                self.youtube.message = "Copy a YouTube playlist link, then try again.".into();
+            }
+        }
         if lib.playlists.is_empty() {
             para(
                 ui,

@@ -4,6 +4,9 @@ use serde::{Deserialize, Serialize};
 use std::{fs, path::Path};
 mod google;
 mod matching;
+mod sync;
+#[cfg(test)]
+use sync::*;
 mod ui;
 
 type Result<T> = std::result::Result<T, &'static str>;
@@ -43,6 +46,10 @@ pub(crate) struct Library {
     #[serde(default)]
     paused: bool,
     synced: HashMap<String, Snapshot>,
+    #[serde(default)]
+    categories: HashMap<String, (bool, u64)>,
+    #[serde(default)]
+    linked: HashSet<String>,
 }
 
 #[derive(Default)]
@@ -107,6 +114,7 @@ enum Task {
     Connect,
     Refresh,
     Sync(String),
+    Import(String),
     Automatic,
     Toggle,
     Forget(String),
@@ -219,7 +227,7 @@ impl State {
         self.message = match task {
             Task::Connect => "Choose your Google account in the browser…",
             Task::Refresh => "Refreshing playlists…",
-            Task::Sync(_) => "Reading YouTube playlist…",
+            Task::Sync(_) | Task::Import(_) => "Reading YouTube playlist…",
             _ => "Updating local library…",
         }
         .into();
@@ -267,6 +275,9 @@ async fn run(jobs: &Jobs, task: Task, current: Arc<Library>) -> Result<(Arc<Libr
         .into()
     } else if let Task::Forget(id) = task {
         lib.synced.remove(&id);
+        if lib.linked.remove(&id) {
+            lib.playlists.retain(|list| list.id != id);
+        }
         "Local copy removed.".into()
     } else {
         let client = reqwest::Client::builder()
@@ -281,310 +292,28 @@ async fn run(jobs: &Jobs, task: Task, current: Arc<Library>) -> Result<(Arc<Libr
         })
         .await?;
         lib.credentials = Some(creds);
-        let mut batch = SearchBatch::default();
-        if matches!(task, Task::Automatic) {
-            // Re-scan playlists so newly created mixes & music playlists are picked up automatically.
-            if let Ok(mut fresh) = google::list(&client, &token, None).await {
-                if !fresh.iter().any(|p| p.id == "LL") {
-                    fresh.push(Entry {
-                        id: "LL".into(),
-                        title: "Liked Music".into(),
-                        channel: String::new(),
-                    });
-                }
-                lib.playlists = fresh;
-                lib.synced
-                    .retain(|id, _| lib.playlists.iter().any(|p| p.id == *id));
-            }
-            let summary = auto_sync_music_playlists(jobs, &client, &token, &mut lib, &mut batch).await;
-            summary
-        } else if let Task::Sync(id) = task {
-            let items = google::list(&client, &token, Some(&id)).await?;
-            let mut music_items: Vec<Entry> = items
-                .into_iter()
-                .filter(matching::is_music_entry)
-                .collect();
-            if id == "LL" && music_items.len() > 200 {
-                music_items.truncate(200);
-            }
-            let snapshot = resolve(jobs, &mut batch, music_items, lib.synced.get(&id)).await?;
-            let summary = format!(
-                "Synced {} songs from {} music items. Skipped {}.",
-                snapshot.tracks.len(),
-                snapshot.sources.len(),
-                snapshot.missing()
-            );
-            lib.synced.insert(id, snapshot);
-            summary
-        } else {
-            let mut lists = google::list(&client, &token, None).await?;
-            // YouTube Data API v3 hides the built-in Liked Videos list ("LL") from playlists?mine=true.
-            // Include it automatically so liked music songs sync into their own segregated playlist.
-            if !lists.iter().any(|p| p.id == "LL") {
-                lists.push(Entry {
-                    id: "LL".into(),
-                    title: "Liked Music".into(),
-                    channel: String::new(),
-                });
-            }
-            lib.playlists = lists;
-            lib.synced
-                .retain(|id, _| lib.playlists.iter().any(|p| p.id == *id));
-            auto_sync_music_playlists(jobs, &client, &token, &mut lib, &mut batch).await
+        if interactive {
+            // Liked videos have the same special ID for every Google account.
+            lib.synced.clear();
+            lib.categories.clear();
+            lib.linked.clear();
         }
+        let target = match task {
+            Task::Sync(id) => Some(id),
+            Task::Import(id) => {
+                if !lib.playlists.iter().any(|p| p.id == id) {
+                    let title = google::playlist_title(&client, &token, &id).await?;
+                    lib.playlists.push(Entry { id: id.clone(), title, channel: String::new() });
+                    lib.linked.insert(id.clone());
+                }
+                Some(id)
+            }
+            _ => None,
+        };
+        sync::refresh(jobs, &client, &token, &mut lib, target).await?
     };
     save(&path, &lib)?;
     Ok((Arc::new(lib), message))
-}
-
-async fn auto_sync_music_playlists(
-    jobs: &Jobs,
-    client: &reqwest::Client,
-    token: &str,
-    lib: &mut Library,
-    batch: &mut SearchBatch,
-) -> String {
-    let playlists = lib.playlists.clone();
-    let mut synced_lists = 0usize;
-    let mut skipped_non_music = 0usize;
-    let mut failed = 0usize;
-    let mut total_songs = 0usize;
-    let total = playlists.len();
-
-    for (idx, playlist) in playlists.iter().enumerate() {
-        if matching::is_non_music_playlist(&playlist.title) {
-            lib.synced.remove(&playlist.id);
-            skipped_non_music += 1;
-            continue;
-        }
-        jobs.send(Event::YouTube(Update::Meter(0, 0)));
-        jobs.send(Event::YouTube(Update::Progress(format!(
-            "Scanning YouTube list {} of {total}: {}…",
-            idx + 1,
-            playlist.title
-        ))));
-        let items = match google::list(client, token, Some(&playlist.id)).await {
-            Ok(items) => items,
-            Err(_) => {
-                failed += 1;
-                continue;
-            }
-        };
-        // Always extract music songs from the built-in Liked Videos list ("LL"),
-        // even when it also contains non-music liked videos.
-        if playlist.id != "LL" && !matching::looks_like_music_playlist(&playlist.title, &items) {
-            lib.synced.remove(&playlist.id);
-            skipped_non_music += 1;
-            continue;
-        }
-        let mut music_items: Vec<Entry> = items
-            .into_iter()
-            .filter(matching::is_music_entry)
-            .collect();
-        // Fast YouTube categoryId == "10" (Music) batch pre-filter on large lists (> 50 items)
-        // so non-music videos (gaming, memes, shorts, tech, tutorials) are dropped in ~1s
-        // before querying Spotify.
-        if music_items.len() > 50 {
-            jobs.send(Event::YouTube(Update::Progress(format!(
-                "Filtering {} items in {} to Music only…",
-                music_items.len(),
-                playlist.title
-            ))));
-            let ids: Vec<String> = music_items.iter().map(|e| e.id.clone()).collect();
-            let music_ids = google::filter_music_video_ids(client, token, &ids).await;
-            if !music_ids.is_empty() {
-                music_items.retain(|e| music_ids.contains(&e.id));
-            } else if playlist.id == "LL" {
-                // If YouTube's videos metadata batch returned empty (quota/throttle),
-                // keep the 120 most recent liked items instead of hammering Spotify with 4,000+ videos.
-                music_items.truncate(120);
-            }
-        }
-        if playlist.id == "LL" && music_items.len() > 200 {
-            music_items.truncate(200);
-        }
-        if music_items.is_empty() {
-            lib.synced.remove(&playlist.id);
-            skipped_non_music += 1;
-            continue;
-        }
-        // Save each synced playlist to disk immediately so small playlists appear in seconds
-        // without waiting for huge lists like Liked Music (LL).
-        let _ = save(&location(&jobs.user), lib);
-        match resolve(jobs, batch, music_items, lib.synced.get(&playlist.id)).await {
-            Ok(snapshot) => {
-                total_songs += snapshot.tracks.len();
-                lib.synced.insert(playlist.id.clone(), snapshot);
-                synced_lists += 1;
-                let _ = save(&location(&jobs.user), lib);
-            }
-            Err(_) => failed += 1,
-        }
-    }
-
-    if failed > 0 {
-        format!(
-            "Auto-synced {synced_lists} music playlists ({total_songs} songs). Skipped {skipped_non_music} non-music. {failed} failed."
-        )
-    } else {
-        format!(
-            "Auto-synced {synced_lists} music playlists ({total_songs} songs). Skipped {skipped_non_music} non-music."
-        )
-    }
-}
-
-// Keep only the chosen result, scoped to this account and this refresh.
-// A miss must be retried on the next refresh as new songs become available.
-#[derive(Default)]
-struct SearchBatch {
-    results: HashMap<(String, String), Option<Track>>,
-    next_request: Option<tokio::time::Instant>,
-}
-
-async fn resolve(
-    jobs: &Jobs,
-    batch: &mut SearchBatch,
-    items: Vec<Entry>,
-    previous: Option<&Snapshot>,
-) -> Result<Snapshot> {
-    use futures_util::stream::{self, StreamExt};
-    let pf = Pathfinder::new(jobs.api.clone());
-    let total = items.len();
-
-    let mut known = HashMap::new();
-    if let Some(old) = previous {
-        for (entry, index) in &old.sources {
-            if let Some(track) = index
-                .and_then(|i| old.tracks.get(i))
-                .filter(|t| matching::choose(entry, vec![(*t).clone()]).is_some())
-            {
-                known.insert(entry.clone(), track.clone());
-            }
-        }
-    }
-
-    // Deduplicate lookups across the entire playlist and skip already-cached/known items immediately.
-    let mut pending_keys: Vec<(Entry, String)> = Vec::new();
-    let mut seen_pending: HashSet<(String, String)> = HashSet::new();
-    for item in &items {
-        if known.contains_key(item) {
-            continue;
-        }
-        let key = (item.title.clone(), item.channel.clone());
-        if batch.results.contains_key(&key) || !seen_pending.insert(key) {
-            continue;
-        }
-        if let Some(query) = matching::query(item) {
-            pending_keys.push((item.clone(), query));
-        }
-    }
-
-    let pending_total = pending_keys.len();
-    if pending_total > 0 {
-        let done_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        // Run 6 Spotify searches concurrently with automatic retry on transient 429/network errors
-        // so large lists stay super fast without dropping tracks to rate limits.
-        let fetched: Vec<((String, String), Option<Track>)> = stream::iter(pending_keys)
-            .map(|(item, query)| {
-                let pf = &pf;
-                let jobs = jobs.clone();
-                let done_count = done_count.clone();
-                async move {
-                    let mut tracks = Vec::new();
-                    for attempt in 0..2 {
-                        match tokio::time::timeout(Duration::from_secs(15), load_search(pf, &query)).await {
-                            Ok(Ok(s)) => {
-                                tracks = s.tracks;
-                                break;
-                            }
-                            _ if attempt == 0 => {
-                                tokio::time::sleep(Duration::from_millis(300)).await;
-                            }
-                            _ => break,
-                        }
-                    }
-                    let hit = matching::choose(&item, tracks);
-                    let n = done_count.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-                    if n == 1 || n == pending_total || n % 5 == 0 {
-                        jobs.send(Event::YouTube(Update::Meter(n, pending_total)));
-                        jobs.send(Event::YouTube(Update::Progress(format!(
-                            "Fast-matching {n} of {pending_total} songs ({total} total)…"
-                        ))));
-                    }
-                    ((item.title, item.channel), hit)
-                }
-            })
-            .buffer_unordered(6)
-            .collect()
-            .await;
-
-        for (key, hit) in fetched {
-            batch.results.insert(key, hit);
-        }
-    }
-
-    let mut snapshot = Snapshot::default();
-    for item in items {
-        let track = if let Some(hit) = known.get(&item) {
-            Some(hit.clone())
-        } else {
-            let key = (item.title.clone(), item.channel.clone());
-            batch.results.get(&key).cloned().flatten()
-        };
-        snapshot.push(item, track);
-    }
-    Ok(snapshot)
-}
-
-// Build the replacement off to the side. A failed search never commits a partial playlist.
-async fn reconcile<F, Fut>(
-    items: Vec<Entry>,
-    previous: Option<&Snapshot>,
-    batch: &mut SearchBatch,
-    mut search: F,
-) -> Result<Snapshot>
-where
-    F: FnMut(usize, String) -> Fut,
-    Fut: std::future::Future<Output = Result<Vec<Track>>>,
-{
-    let mut known = HashMap::new();
-    if let Some(old) = previous {
-        for (entry, index) in &old.sources {
-            if let Some(track) = index
-                .and_then(|i| old.tracks.get(i))
-                .filter(|t| matching::choose(entry, vec![(*t).clone()]).is_some())
-            {
-                known.insert(entry, track);
-            }
-        }
-    }
-    let mut snapshot = Snapshot::default();
-    for (n, item) in items.into_iter().enumerate() {
-        let track = if let Some(hit) = known.get(&item) {
-            Some((*hit).clone())
-        } else if let Some(query) = matching::query(&item) {
-            // Both the search and the ranking depend on title and channel.
-            // Check query first to exclude deleted, private and invalid entries.
-            let key = (item.title.clone(), item.channel.clone());
-            if let Some(hit) = batch.results.get(&key) {
-                hit.clone()
-            } else {
-                // Space request starts by 280 ms. Time spent waiting for the
-                // previous response already counts toward that interval.
-                if let Some(deadline) = batch.next_request {
-                    tokio::time::sleep_until(deadline).await;
-                }
-                batch.next_request = Some(tokio::time::Instant::now() + Duration::from_millis(280));
-                let hit = matching::choose(&item, search(n, query).await?);
-                batch.results.insert(key, hit.clone());
-                hit
-            }
-        } else {
-            None
-        };
-        snapshot.push(item, track);
-    }
-    Ok(snapshot)
 }
 
 #[cfg(test)]

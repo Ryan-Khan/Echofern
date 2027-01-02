@@ -235,6 +235,45 @@ struct Resource {
     video_id: Option<String>,
 }
 
+pub(super) fn playlist_id(text: &str) -> Option<String> {
+    let url = Url::parse(text.trim()).ok()?;
+    if url.scheme() != "https"
+        || !matches!(
+            url.host_str()?,
+            "youtube.com" | "www.youtube.com" | "music.youtube.com" | "m.youtube.com" | "youtu.be"
+        )
+    {
+        return None;
+    }
+    let id = url.query_pairs().find(|(k, _)| k == "list")?.1;
+    ((2..=128).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')))
+    .then(|| id.into_owned())
+}
+
+pub(super) async fn playlist_title(client: &Client, token: &str, id: &str) -> Result<String> {
+    let batch = client
+        .get("https://www.googleapis.com/youtube/v3/playlists")
+        .bearer_auth(token)
+        .query(&[
+            ("part", "snippet"),
+            ("fields", "items(id,snippet(title))"),
+            ("id", id),
+        ])
+        .send()
+        .await
+        .map_err(|_| NETWORK)?
+        .error_for_status()
+        .map_err(|_| "YouTube declined access to this playlist.")?
+        .json::<Batch>()
+        .await
+        .map_err(|_| NETWORK)?;
+    batch.items.into_iter().find(|p|p.id==id).map(|p|p.snippet.title)
+        .ok_or("This playlist is unavailable. Private mixes may need to be copied to your own playlist.")
+}
+
 pub(super) async fn list(
     client: &Client,
     token: &str,
@@ -244,6 +283,11 @@ pub(super) async fn list(
         None => ("playlists", ("mine", "true")),
         Some(id) => ("playlistItems", ("playlistId", id)),
     };
+    let fields = if playlist.is_some() {
+        "nextPageToken,items(id,snippet(title,videoOwnerChannelTitle,resourceId/videoId))"
+    } else {
+        "nextPageToken,items(id,snippet(title))"
+    };
     let mut out = vec![];
     let mut pages = HashSet::new();
     let mut cursor = String::new();
@@ -251,7 +295,12 @@ pub(super) async fn list(
         let mut req = client
             .get(format!("https://www.googleapis.com/youtube/v3/{endpoint}"))
             .bearer_auth(token)
-            .query(&[("part", "snippet"), ("maxResults", "50"), filter]);
+            .query(&[
+                ("part", "snippet"),
+                ("maxResults", "50"),
+                ("fields", fields),
+                filter,
+            ]);
         if !cursor.is_empty() {
             req = req.query(&[("pageToken", &cursor)])
         }
@@ -311,60 +360,54 @@ struct VideoSnippet {
 /// Batch-check YouTube video IDs (50 per API call, 8 concurrent) and return only
 /// the IDs in category "10" (Music). Drops memes, gaming, shorts, tech, vlogs, etc.
 /// before touching Spotify — 50x-100x faster on large Liked Music ("LL") lists.
-pub(super) async fn filter_music_video_ids(
+/// A failed request is never an empty batch. Omitted (private) videos
+/// have no durable category and will be checked on the next scan.
+pub(super) async fn categories(
     client: &Client,
     token: &str,
-    ids: &[String],
-) -> HashSet<String> {
-    use futures_util::stream::{self, StreamExt};
-    let unique: Vec<&str> = {
-        let mut seen = HashSet::new();
-        ids.iter()
-            .filter(|id| !id.is_empty() && seen.insert(id.as_str()))
-            .map(|id| id.as_str())
-            .collect()
-    };
-    if unique.is_empty() {
-        return HashSet::new();
-    }
-    let chunks: Vec<String> = unique.chunks(50).map(|c| c.join(",")).collect();
-    let batches: Vec<Vec<String>> = stream::iter(chunks)
-        .map(|joined| {
-            let client = client.clone();
-            let token = token.to_owned();
-            async move {
-                let Ok(resp) = client
-                    .get("https://www.googleapis.com/youtube/v3/videos")
-                    .bearer_auth(&token)
-                    .query(&[("part", "snippet"), ("id", joined.as_str())])
-                    .send()
-                    .await
-                else {
-                    return Vec::new();
-                };
-                if resp.status().as_u16() != 200 {
-                    return Vec::new();
-                }
-                let Ok(batch) = resp.json::<VideosBatch>().await else {
-                    return Vec::new();
-                };
-                batch
-                    .items
-                    .into_iter()
-                    .filter(|v| v.snippet.category_id.as_deref() == Some("10"))
-                    .map(|v| v.id)
-                    .collect()
-            }
-        })
-        .buffer_unordered(4)
-        .collect()
-        .await;
-    batches.into_iter().flatten().collect()
+    joined: String,
+) -> Result<Vec<(String, bool)>> {
+    let batch = client
+        .get("https://www.googleapis.com/youtube/v3/videos")
+        .bearer_auth(token)
+        .query(&[
+            ("part", "snippet"),
+            ("fields", "items(id,snippet/categoryId)"),
+            ("id", &joined),
+        ])
+        .send()
+        .await
+        .map_err(|_| NETWORK)?
+        .error_for_status()
+        .map_err(|_| "YouTube could not check music categories. Try again later.")?
+        .json::<VideosBatch>()
+        .await
+        .map_err(|_| NETWORK)?;
+    Ok(batch
+        .items
+        .into_iter()
+        .filter_map(|v| v.snippet.category_id.map(|id| (v.id, id == "10")))
+        .collect())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn accepts_only_youtube_playlist_links() {
+        assert_eq!(
+            playlist_id("https://music.youtube.com/watch?v=q&list=PL_23-1").as_deref(),
+            Some("PL_23-1")
+        );
+        for input in [
+            "https://other.invalid/?list=PL123",
+            "https://youtube.com/?list=%26bad",
+            "clipboard text",
+            "https://youtube.com/watch?v=123",
+        ] {
+            assert!(playlist_id(input).is_none());
+        }
+    }
     #[test]
     fn reconnect_uses_client_without_old_account_token() {
         let mut creds = Credentials {
