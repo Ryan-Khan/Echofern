@@ -1243,7 +1243,7 @@ public final class Home extends Activity {
     private void pickMix(List<YtSync.Snapshot> lists, YtSync.Snapshot first) {
         String[] names = new String[lists.size()];
         for (int i=0; i<names.length; i++) names[i] = lists.get(i).name;
-        new AlertDialog.Builder(this).setTitle(first == null ? "First playlist" : "Second playlist")
+        present(panel(first == null ? "First playlist" : "Second playlist")
             .setItems(names,(dialog,n) -> {
                 YtSync.Snapshot choice = lists.get(n);
                 if (first == null) {
@@ -1256,7 +1256,7 @@ public final class Home extends Activity {
                     ytSync.save();
                     renderActiveTab();
                 }
-            }).show();
+            }).create());
     }
 
     private void renderLibrary() {
@@ -1296,11 +1296,11 @@ public final class Home extends Activity {
                 List<YtSync.Candidate> songs = new ArrayList<>();
                 for (YtSync.MatchedRow r : list.rows) if (r.match != null) songs.add(r.match);
                 showSongs(area,songs,0);
-                AlertDialog.Builder actions = new AlertDialog.Builder(this).setTitle(list.name)
+                AlertDialog.Builder actions = panel(list.name)
                     .setView(scroll).setNegativeButton("Done", null);
                 if (!list.id.startsWith("mix-")) actions.setPositiveButton("Refresh", (dialog, which) ->
                     refreshYoutube(list.id.startsWith("manual-") ? null : list.id, "", list));
-                playlistDialog = actions.show();
+                playlistDialog = present(actions.create());
                 playlistDialog.setOnDismissListener(d -> playlistDialog = null);
             }));
         }
@@ -1466,8 +1466,7 @@ public final class Home extends Activity {
             else player.select(player.tracks.indexOf(uri));
         });
         row.setOnLongClickListener(v -> {
-            new AlertDialog.Builder(Home.this)
-                .setTitle(title)
+            present(panel(title)
                 .setMessage("Remove from Echofern? The original file stays on your device.")
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton("Remove", (d, k) -> {
@@ -1475,7 +1474,7 @@ public final class Home extends Activity {
                         player.remove(uri);
                         renderActiveTab();
                     }
-                }).show();
+                }).create());
             return true;
         });
 
@@ -1680,23 +1679,69 @@ public final class Home extends Activity {
         return pool;
     }
 
+    AlertDialog.Builder panel(String title) {
+        LinearLayout heading = box(false);
+        heading.setGravity(Gravity.CENTER_VERTICAL);
+        heading.setPadding(dp(20), dp(18), dp(20), dp(8));
+        String icon = title.equals("YT Sync") ? "Wave" : title.startsWith("Echofern") ? "Download"
+            : title.contains("Spotify") ? "Music" : "Library";
+        heading.addView(iconView(icon, 28), new LinearLayout.LayoutParams(dp(28), dp(28)));
+        TextView caption = label(title, 18f, true, Color.WHITE);
+        caption.setPadding(dp(10), 0, 0, 0);
+        heading.addView(caption);
+        return new AlertDialog.Builder(this).setCustomTitle(heading);
+    }
+
+    AlertDialog present(AlertDialog dialog) {
+        dialog.getWindow().setBackgroundDrawable(
+            new InsetDrawable(glassPanel(0xf5, 0xff, 22, 0x66ffffff), dp(12)));
+        dialog.show();
+        for (int which : new int[]{DialogInterface.BUTTON_POSITIVE,
+                DialogInterface.BUTTON_NEGATIVE, DialogInterface.BUTTON_NEUTRAL}) {
+            Button button = dialog.getButton(which);
+            if (button == null) continue;
+            boolean primary = which == DialogInterface.BUTTON_POSITIVE;
+            button.setAllCaps(false);
+            button.setTypeface(bodySemiBold);
+            button.setTextSize(13f);
+            button.setTextColor(primary ? inkColor() : Color.WHITE);
+            button.setMinHeight(dp(48));
+            button.setBackground(new InsetDrawable(ripple(primary ? activePill(18)
+                : glassPanel(0x99, 0xc0, 18, 0x55ffffff), primary), dp(4)));
+            button.setPadding(dp(14), 0, dp(14), 0);
+        }
+        return dialog;
+    }
+
+    private void addSyncField(LinearLayout body, EditText field) {
+        field.setTypeface(bodyFont);
+        field.setTextSize(14f);
+        field.setTextColor(Color.WHITE);
+        field.setHintTextColor(0xcddbf2ff);
+        field.setBackground(glassPanel(0xb0, 0xcd, 14, 0x55ffffff));
+        field.setPadding(dp(12), dp(10), dp(12), dp(10));
+        field.setMinHeight(dp(46));
+        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(-1, -2);
+        size.setMargins(0, dp(8), 0, dp(8));
+        body.addView(field, size);
+    }
+
     private void showSpotifyDialog() {
         LinearLayout body = box(true);
         body.setPadding(dp(20), dp(10), dp(20), dp(6));
         body.addView(label(spotify.lastStatus, 13f, false, Color.WHITE));
         EditText idInput = new EditText(this);
         idInput.setSingleLine();
-        idInput.setHint("Spotify Client ID (PKCE, no secret)");
+        idInput.setHint("Spotify client ID");
         idInput.setText(spotify.getClientId());
-        idInput.setTypeface(bodyFont);
-        body.addView(idInput, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        addSyncField(body, idInput);
         body.addView(label("Redirect URI: " + SpotifySync.REDIRECT_URI, 11f, false, 0xbcdbf2FF));
 
         body.addView(label("Full playback requires Spotify Premium and a compatible device. You can also use Spotify Connect.", 13f, false, Color.WHITE));
-        AlertDialog.Builder b = new AlertDialog.Builder(this)
-            .setTitle("Spotify Sync")
-            .setView(body)
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(body);
+        AlertDialog.Builder b = panel("Spotify Sync")
+            .setView(scroll)
             .setNegativeButton("Close", null);
         if (spotify.isConnected()) {
             b.setNeutralButton("Disconnect", (d, w) -> {
@@ -1739,7 +1784,7 @@ public final class Home extends Activity {
                 }
             });
         }
-        b.show();
+        present(b.create());
     }
 
     private void showYtSyncDialog() {
@@ -1747,9 +1792,8 @@ public final class Home extends Activity {
         body.setPadding(dp(20), dp(10), dp(20), dp(6));
         ScrollView scroll = new ScrollView(this);
         scroll.addView(body);
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("YT Sync")
+        AlertDialog dialog = panel("YT Sync")
             .setView(scroll).setNegativeButton("Done", null).create();
-        body.setBackground(glassPanel(0xbb, 0xee, 18, 0x32ffffff));
         body.addView(label(syncing ? "Matching songs…" : ytSync.lastMessage, 13f, false, Color.WHITE));
         body.addView(label("Sync music from your playlists and liked videos. Your YouTube library stays unchanged.", 13f, false, 0xffdbf2ff));
         Button connect = pillButton(google.connected() ? "Sync Google playlists" : "Connect Google", true, () -> {
@@ -1757,7 +1801,9 @@ public final class Home extends Activity {
             google.authorize(true, token -> syncLists(token, null, null, null, true));
         });
         connect.setEnabled(!syncing && !google.busy());
-        body.addView(connect);
+        LinearLayout.LayoutParams connectSize = new LinearLayout.LayoutParams(-1, dp(46));
+        connectSize.setMargins(0, dp(14), 0, dp(14));
+        body.addView(connect, connectSize);
         if (google.connected()) {
             Switch auto = new Switch(this);
             auto.setText("Auto-sync every 15 min while open");
@@ -1774,22 +1820,18 @@ public final class Home extends Activity {
         }
         body.addView(label("Or paste a link or list of songs", 14f, true, Color.WHITE));
         EditText input = new EditText(this);
-        input.setHint("YouTube playlist URL/ID, or lines:\nArtist - Song Title");
+        input.setHint("Playlist link or Artist - Song");
         input.setMinLines(3);
         input.setMaxLines(5);
-        input.setTypeface(bodyFont);
-        body.addView(input, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        addSyncField(body, input);
 
         EditText keyInput = new EditText(this);
         keyInput.setSingleLine();
-        keyInput.setHint("Optional: YouTube Data API key (for URL sync)");
+        keyInput.setHint("API key for public links (optional)");
         keyInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         keyInput.setVisibility(google.connected() ? View.GONE : View.VISIBLE);
         keyInput.setText(ytSync.getApiKey());
-        keyInput.setTypeface(bodyFont);
-        body.addView(keyInput, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        addSyncField(body, keyInput);
 
         body.addView(pillButton("Import songs", false, () -> {
             String raw = input.getText().toString().trim();
@@ -1798,7 +1840,7 @@ public final class Home extends Activity {
             dialog.dismiss();
             refreshYoutube(YtSync.extractPlaylistId(raw), raw, null);
         }));
-        dialog.show();
+        present(dialog);
     }
 
     private void refreshYoutube(String list, String raw, YtSync.Snapshot previous) {

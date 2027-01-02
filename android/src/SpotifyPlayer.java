@@ -16,7 +16,7 @@ import org.json.*;
 // device. Using an existing Connect device needs an explicit action.
 final class SpotifyPlayer {
     private static final String ORIGIN = "https://appassets.androidplatform.net";
-    private final Activity host;
+    private final Home host;
     private final Handler main;
     private final SpotifySync api;
     private final Runnable refresh;
@@ -38,7 +38,7 @@ final class SpotifyPlayer {
         return (int)Math.min(track.durationMs, position + elapsed);
     }
 
-    SpotifyPlayer(Activity host, Handler main, SpotifySync api, Runnable refresh, Consumer<String> notice) {
+    SpotifyPlayer(Home host, Handler main, SpotifySync api, Runnable refresh, Consumer<String> notice) {
         this.host = host;
         this.main = main;
         this.api = api;
@@ -175,7 +175,7 @@ final class SpotifyPlayer {
         List<String> songs = queue;
         stop();
         if (item == null || host.isFinishing() || host.isDestroyed()) return;
-        new AlertDialog.Builder(host).setTitle("Play with Spotify")
+        host.present(host.panel("Play with Spotify")
             .setMessage(message + " With Premium you can use the currently active Spotify Connect device.")
             .setPositiveButton("Use Connect", (d,w) -> {
                 track = item;
@@ -186,7 +186,7 @@ final class SpotifyPlayer {
             }).setNeutralButton("Open Spotify", (d,w) -> {
                 try { host.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://open.spotify.com/track/" + item.uri.substring(14)))); }
                 catch (Exception e) { notice.accept("No app could open Spotify."); }
-            }).setNegativeButton("Cancel", null).show();
+            }).setNegativeButton("Cancel", null).create());
     }
 
     private void sendQueue() {

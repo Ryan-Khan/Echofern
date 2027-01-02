@@ -18,7 +18,7 @@ import org.json.JSONArray;
 
 final class Updates {
     private static final long INTERVAL = 6 * 60 * 60_000L;
-    private final Activity host;
+    private final Home host;
     private final SharedPreferences prefs;
     private final Executor pool;
     private final Handler main;
@@ -30,7 +30,7 @@ final class Updates {
     private Release staged;
     private final Runnable timer = () -> check(false);
 
-    Updates(Activity host, Executor pool, Handler main, Consumer<String> notice) {
+    Updates(Home host, Executor pool, Handler main, Consumer<String> notice) {
         this.host = host;
         this.pool = pool;
         this.main = main;
@@ -59,12 +59,12 @@ final class Updates {
 
     void settings() {
         boolean enabled = prefs.getBoolean("auto", true);
-        new AlertDialog.Builder(host).setTitle("Echofern " + installed.versionName)
+        host.present(host.panel("Echofern " + installed.versionName)
             .setMessage("Check GitHub every six hours while open and download updates on unmetered networks. You confirm installation.")
             .setNeutralButton(enabled ? "Turn off checks" : "Enable checks", (d,w) -> {
                 prefs.edit().putBoolean("auto", !enabled).apply();
                 check(false);
-            }).setPositiveButton("Check now", (d,w) -> check(true)).setNegativeButton("Close", null).show();
+            }).setPositiveButton("Check now", (d,w) -> check(true)).setNegativeButton("Close", null).create());
     }
 
     private void check(boolean manual) {
@@ -105,13 +105,13 @@ final class Updates {
     private void offer() {
         Release next = pending;
         pending = null;
-        new AlertDialog.Builder(host).setTitle("Echofern " + next.version + " is available")
+        host.present(host.panel("Echofern " + next.version + " is available")
             .setMessage("Download and verify the signed Android update?")
             .setNegativeButton("Later", null).setPositiveButton("Download", (d,w) -> {
                 busy = true;
                 notice.accept("Downloading Echofern " + next.version);
                 pool.execute(() -> download(next, false));
-            }).show();
+            }).create());
     }
 
     private void failed(boolean announce, String text) {
@@ -139,10 +139,10 @@ final class Updates {
     private void ready() {
         Release update = staged;
         staged = null;
-        new AlertDialog.Builder(host).setTitle("Echofern " + update.version + " is ready")
+        host.present(host.panel("Echofern " + update.version + " is ready")
             .setMessage("The update is downloaded and its signature has been verified.")
             .setPositiveButton("Install", (d,w) -> install())
-            .setNegativeButton("Later", null).show();
+            .setNegativeButton("Later", null).create());
     }
 
     private void download(Release next, boolean automatic) {
