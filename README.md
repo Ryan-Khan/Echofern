@@ -10,16 +10,18 @@ Echofern is a native Rust desktop music player with a Spotify library, search, q
 
 ## Choose your download
 
-| System | Echofern 0.11.5 |
+| System | Downloads |
 | --- | --- |
 | Linux x86-64 | [Debian package](https://github.com/Ryan-Khan/Echofern/releases/download/v0.11.5/echofern_0.11.5_amd64.deb) or [portable archive](https://github.com/Ryan-Khan/Echofern/releases/download/v0.11.5/echofern-linux-x86_64.tar.gz) |
 | Windows x64 | [Portable EXE](https://github.com/Ryan-Khan/Echofern/releases/download/v0.11.5/Echofern-0.11.5-Portable.exe). Windows may warn about an unknown publisher. |
 | macOS Intel and Apple silicon | [Universal ZIP](https://github.com/Ryan-Khan/Echofern/releases/download/v0.11.5/Echofern-0.11.5-macos-universal.zip). Extract and move Echofern to Applications. This ad-hoc signed build lacks Apple notarization. |
-| Android 8+ | [Signed APK preview](https://github.com/Ryan-Khan/Echofern/releases/download/v0.11.5/Echofern-0.11.5-Android.apk). Download future APKs manually. |
+| Android 8+ | [Signed APK 0.11.6](https://github.com/Ryan-Khan/Echofern/releases/download/android-v0.11.6/Echofern-0.11.6-Android.apk) · [Setup and updates](docs/echofern/android/Setup.md) |
 
 ### Android preview
 
-The Android app plays local music and supports Spotify search and library import with a Spotify client ID and the redirect URI `echofern://callback`. It reads all available pages of liked songs and playlist names. Paste song titles as `Artist - Title` or `Title | Channel` to match against local files and synced likes. A connected Spotify account also checks the catalog for missing songs. Open a YouTube list in Library to refresh it. For pasted titles this rechecks the saved titles. For playlist links it reads YouTube again. Importing a public YouTube playlist by link requires a YouTube Data API key. Google account sync and the desktop streaming player are desktop features.
+Install 0.11.6 over the previous signed APK once. **Library → App updates** checks for future signed releases. Local playback, library search and playlist matching work on Android. Reconnect Spotify for experimental in-app Premium playback on compatible devices, with Spotify Connect or Open Spotify as alternatives.
+
+**Library → YT Sync** supports pasted song titles and playlist links. Google authorization for owned playlists and liked music requires [publisher registration](docs/echofern/android/Setup.md#publisher-setup-for-google) before sign-in works.
 
 <details>
 <summary>Windows, macOS and Android screenshots</summary>

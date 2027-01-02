@@ -4,6 +4,7 @@ import android.app.*;
 import android.content.*;
 import android.content.pm.*;
 import android.net.Uri;
+import android.net.ConnectivityManager;
 import android.os.Handler;
 import android.provider.Settings;
 import androidx.core.content.FileProvider;
@@ -26,6 +27,7 @@ final class Updates {
     private boolean resumed, busy, awaitingPermission, awaitingResume;
     private Release pending;
     private File verified;
+    private Release staged;
     private final Runnable timer = () -> check(false);
 
     Updates(Activity host, Executor pool, Handler main, Consumer<String> notice) {
@@ -48,7 +50,8 @@ final class Updates {
         } else if (awaitingResume) {
             awaitingResume = false;
             install();
-        } else if (pending != null) offer();
+        } else if (staged != null) ready();
+        else if (pending != null) offer();
         check(false);
     }
 
@@ -57,7 +60,7 @@ final class Updates {
     void settings() {
         boolean enabled = prefs.getBoolean("auto", true);
         new AlertDialog.Builder(host).setTitle("Echofern " + installed.versionName)
-            .setMessage("Check GitHub every six hours while open. Android asks before installation.")
+            .setMessage("Check GitHub every six hours while open and download updates on unmetered networks. You confirm installation.")
             .setNeutralButton(enabled ? "Turn off checks" : "Enable checks", (d,w) -> {
                 prefs.edit().putBoolean("auto", !enabled).apply();
                 check(false);
@@ -85,6 +88,12 @@ final class Updates {
                 main.post(() -> {
                     busy = false;
                     if (host.isDestroyed() || (!manual && !prefs.getBoolean("auto",true))) return;
+                    ConnectivityManager network = host.getSystemService(ConnectivityManager.class);
+                    if (result != null && !manual && network != null && !network.isActiveNetworkMetered()) {
+                        busy = true;
+                        pool.execute(() -> download(result, true));
+                        return;
+                    }
                     pending = result;
                     if (result != null && resumed) offer();
                     else if (manual && result == null) notice.accept("No newer stable Android release found.");
@@ -101,7 +110,7 @@ final class Updates {
             .setNegativeButton("Later", null).setPositiveButton("Download", (d,w) -> {
                 busy = true;
                 notice.accept("Downloading Echofern " + next.version);
-                pool.execute(() -> download(next));
+                pool.execute(() -> download(next, false));
             }).show();
     }
 
@@ -127,14 +136,33 @@ final class Updates {
         } finally { con.disconnect(); }
     }
 
-    private void download(Release next) {
+    private void ready() {
+        Release update = staged;
+        staged = null;
+        new AlertDialog.Builder(host).setTitle("Echofern " + update.version + " is ready")
+            .setMessage("The update is downloaded and its signature has been verified.")
+            .setPositiveButton("Install", (d,w) -> install())
+            .setNegativeButton("Later", null).show();
+    }
+
+    private void download(Release next, boolean automatic) {
         File dir = new File(host.getCacheDir(), "updates");
-        File apk = new File(dir, "Echofern.apk");
+        File apk = new File(dir, next.digest + ".apk");
         try {
             dir.mkdirs();
+            File[] old = dir.listFiles();
+            if (old != null) for (File other : old)
+                if (other.getName().matches("[a-f0-9]{64}\\.apk") && !other.equals(apk)) other.delete();
             MessageDigest hash = MessageDigest.getInstance("SHA-256");
-            try (OutputStream out = new java.security.DigestOutputStream(new FileOutputStream(apk), hash)) {
-                get(next.url, out, next.size);
+            if (apk.isFile() && apk.length() == next.size) {
+                try (InputStream cached = new java.security.DigestInputStream(new FileInputStream(apk), hash)) {
+                    byte[] buffer = new byte[16384];
+                    while (cached.read(buffer) != -1) { /* verify cached bytes below */ }
+                }
+            } else {
+                try (OutputStream out = new java.security.DigestOutputStream(new FileOutputStream(apk), hash)) {
+                    get(next.url, out, next.size);
+                }
             }
             StringBuilder digest = new StringBuilder();
             for (byte b : hash.digest()) digest.append(String.format("%02x", b & 255));
@@ -146,13 +174,17 @@ final class Updates {
                     || !Arrays.equals(installed.signatures, update.signatures)) throw new IOException();
             main.post(() -> {
                 busy = false;
+                if (host.isDestroyed() || (automatic && !prefs.getBoolean("auto",true))) return;
                 verified = apk;
-                if (resumed) install();
+                if (automatic) {
+                    staged = next;
+                    if (resumed) ready();
+                } else if (resumed) install();
                 else awaitingResume = true;
             });
         } catch (Exception e) {
             apk.delete();
-            failed(true, "Download or signature check failed. Nothing was installed.");
+            failed(!automatic, "Download or signature check failed. Nothing was installed.");
         }
     }
 
