@@ -30,3 +30,27 @@ fast explain 1 --json
 cp "$root/crates/mystify/src/youtube/matching.rs" matching.rs
 fast check --json --runs 25
 ```
+
+## Library sync in 0.11.3
+
+The desktop regression test feeds 1,001 distinct song entries into the matcher twice in one batch. It then reverses the list, adds a duplicate and checks the order of the result. All songs have a known match in the fixture.
+
+| Offline check | First pass | Refresh with cached data |
+| --- | ---: | ---: |
+| Video category batches planned | 21 | 0 |
+| Simulated Spotify searches | 1,001 | 0 |
+
+Run `cargo test --locked -p mystify --bin echofern large_library_has_no_cutoff_and_reuses_all_warm_matches`. The app still reads playlist pages to detect changes. Tracks without a confident match can require new searches, and category data expires after seven days.
+
+### Android matching
+
+The [Java probe](SyncProbe.java) compares scanning the entire song pool with building and querying the token index. On the Linux build machine with JDK 21, matching 1,001 entries against 1,001 candidates took a median of **68.03 ms** for the full scan and **1.83 ms** with indexing over seven alternating trials after warm-up. Each result is checked against the expected candidate. The fixture deliberately has distinctive title tokens. Repeated common words can produce larger candidate sets. These measurements cover CPU work on the host JVM and exclude phone rendering, storage, sign-in and network time.
+
+Run from the repository root with Android SDK 35 installed.
+
+```sh
+out=$(mktemp -d)
+sdk="$ANDROID_HOME/platforms/android-35/android.jar"
+javac -cp "$sdk" -d "$out" android/src/YtSync.java docs/performance/SyncProbe.java
+java -Xmx512m -cp "$out:$sdk" io.github.ryankhan.echofern.SyncProbe
+```

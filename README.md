@@ -1,23 +1,49 @@
-# Echofern for Linux
+# Echofern
 
-Echofern is a native Rust music player with a Spotify library, search, queue, playback controls and a local YouTube playlist library. It is an independent Linux fork of [Mystify](https://github.com/Angelydapeely56/Mystify/tree/825476b36dd9115a963ce6c726add27fe5584a56) v0.10.6. It is unaffiliated with Spotify, Google and YouTube.
+Echofern is a native Rust desktop music player with a Spotify library, search, queue, playback controls and a local YouTube playlist library. It is an independent fork of [Mystify](https://github.com/Angelydapeely56/Mystify/tree/825476b36dd9115a963ce6c726add27fe5584a56) v0.10.6. It is unaffiliated with Spotify, Google and YouTube.
 
-[Download for Linux](https://github.com/Ryan-Khan/Echofern/releases/latest) · [Pixel icon pack](https://github.com/Ryan-Khan/Echofern/releases/latest/download/Echofern-icons.zip) · [Performance measurements](https://github.com/Ryan-Khan/Echofern/blob/main/docs/performance/README.md)
+[Download Echofern](https://github.com/Ryan-Khan/Echofern/releases/latest) · [Pixel icon pack](https://github.com/Ryan-Khan/Echofern/releases/latest/download/Echofern-icons.zip) · [Performance measurements](https://github.com/Ryan-Khan/Echofern/blob/main/docs/performance/README.md)
 
 ![Echofern playing surface in Studio 95](https://raw.githubusercontent.com/Ryan-Khan/Echofern/main/docs/echofern/studio-home.png)
 
 [Classic player](docs/echofern/classic-home.png) · [Catalog search](docs/echofern/catalog.png)
 
-## Start listening
+## Choose your download
+
+| System | Echofern 0.11.3 |
+| --- | --- |
+| Linux x86-64 | [Debian package](https://github.com/Ryan-Khan/Echofern/releases/download/v0.11.3/echofern_0.11.3_amd64.deb) or [portable archive](https://github.com/Ryan-Khan/Echofern/releases/download/v0.11.3/echofern-linux-x86_64.tar.gz) |
+| Windows x64 | [Portable EXE](https://github.com/Ryan-Khan/Echofern/releases/download/v0.11.3/Echofern-0.11.3-Portable.exe). Windows may warn about an unknown publisher. |
+| macOS Intel and Apple silicon | [Universal ZIP](https://github.com/Ryan-Khan/Echofern/releases/download/v0.11.3/Echofern-0.11.3-macos-universal.zip). Extract and move Echofern to Applications. This ad-hoc signed build lacks Apple notarization. |
+| Android 8+ | [Signed APK preview](https://github.com/Ryan-Khan/Echofern/releases/download/v0.11.3/Echofern-0.11.3-Android.apk). Download future APKs manually. |
+
+### Android preview
+
+The Android app plays local music and supports Spotify search and library import with a Spotify client ID and the redirect URI `echofern://callback`. It reads all available pages of liked songs and playlist names. Paste song titles as `Artist - Title` or `Title | Channel` to match against local files and synced likes. Importing a public YouTube playlist by link requires a YouTube Data API key. Google account sync and the desktop streaming player are desktop features.
+
+<details>
+<summary>Windows, macOS and Android screenshots</summary>
+
+| Windows | macOS |
+| --- | --- |
+| ![Windows player](docs/echofern/windows/studio-home.png) | ![Mac player](docs/echofern/macos/studio-home.png) |
+
+<img src="docs/echofern/android/Studio-95.png" alt="Android home" width="250"> <img src="docs/echofern/android/Tab-Search.png" alt="Android search" width="250"> <img src="docs/echofern/android/Tab-Library.png" alt="Android library" width="250">
+
+</details>
+
+## Start listening on desktop
 
 Use **Ctrl+K** or the top search bar to search Spotify across songs, artists and albums. **Play results** starts at the first playable song and queues the search results. Choose **Tracks** for a longer list. The library magnifier filters only saved items. Catalog availability and playback depend on Spotify account access and region.
 
-Both prebuilt downloads require x86-64 Linux with glibc 2.43 or newer, such as Ubuntu 26.04. Check with `getconf GNU_LIBC_VERSION`. For older systems, build from source using the steps below.
+### Linux installation
+
+Both Linux downloads require x86-64 Linux with glibc 2.43 or newer, such as Ubuntu 26.04. Check with `getconf GNU_LIBC_VERSION`. For older systems, build from source using the steps below.
 
 On Ubuntu or Debian, open a terminal in the download directory and run
 
 ```sh
-sudo apt install ./echofern_0.11.2_amd64.deb
+sudo apt install ./echofern_0.11.3_amd64.deb
 echofern
 ```
 
@@ -27,7 +53,7 @@ Sign in to Spotify in Echofern. Under **Devices**, select **This computer** for 
 
 ## App updates
 
-For automatic updates, extract the portable archive and run the following from its directory.
+For automatic Linux updates, extract the portable archive and run the following from its directory.
 
 ```sh
 install -Dm755 echofern "$HOME/.local/bin/echofern"
@@ -79,15 +105,13 @@ Open the microphone on the player to see available lyrics. Coverage varies by re
 
 ![Song sync dialog](https://raw.githubusercontent.com/Ryan-Khan/Echofern/main/docs/echofern/youtube-connect.png)
 
-Select **YT Sync → Continue with Google**. Choose the account that owns your playlists in your browser and approve read-only access. Keep Echofern open. The browser returns authorization through a temporary loopback port on your device. **Reconnect** lets you switch accounts.
+1. Sign in to Spotify on desktop. Open **YT Sync → Continue with Google** and grant read-only access in your browser. Keep the app open for the browser to return to Echofern. The release includes a desktop OAuth client. Google may limit access to approved accounts while the project is in testing. For custom builds, see the [publisher guide](docs/google.md).
+2. Choose **Sync now** to check Liked Music and playlists you own. Matched songs appear in your library. You can keep listening while the corner indicator tracks progress.
+3. For a playlist saved from another channel, copy its YouTube link and choose **Paste playlist link**. Echofern remembers accessible linked lists for future checks. Private or generated mixes may be unavailable.
 
-Google sign-in requires a publisher-configured build. Until Echofern has an approved Google client, new sign-ins are unavailable in unconfigured builds. Listeners never need to register their own apps. See the [publisher guide](docs/google.md).
+**Auto-sync** checks every 15 minutes while Echofern is open. A refresh reads up to four playlists concurrently, checks video categories in batches of 50 and reuses category data for seven days. Up to six Spotify searches run at once. A shared song title and channel need only one lookup per pass across playlists. Echofern preserves the order of matched songs and duplicates, reuses good matches and retries missing tracks on later checks. This can pick up a later Spotify release for a song already in your lists. Network failures leave the affected list’s last successful copy in place.
 
-Press **Sync** beside a playlist, then **Done**. Matched tracks appear in your normal library. The picker displays the number of unmatched entries.
-
-**Auto-sync** is on by default. With Echofern open and signed in, the first check runs after about 30 seconds. Subsequent checks run every 15 minutes. Echofern refreshes the Spotify library and the current Spotify playlist or Liked Songs when no tracks are selected. For previously synced YouTube playlists it checks for changes, preserves order and duplicates, reuses matches and retries missing songs. For instance, a YouTube upload can appear after a matching track is released on Spotify. Releases outside these lists are outside the scope of sync. Closing the app stops polling.
-
-In **YT Sync**, click the auto-sync row to pause or resume checks for this profile. **Refresh lists** discovers new playlists and removes local copies no longer returned by the channel. **Sync** updates an individual copy immediately. A failed refresh leaves its previous copy in place. **Remove copy** clears one local match list. Use **Reconnect** to renew authorization or switch Google accounts.
+Use **Sync** to refresh an individual list or **Remove copy** to clear its local matches. Use **Reconnect** to switch accounts.
 
 ## What gets shared and stored
 
