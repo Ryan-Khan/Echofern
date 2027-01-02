@@ -28,47 +28,6 @@ final class YtSync {
         "instrumental", "slowed", "sped", "extended", "edit"
     };
 
-    static final Set<String> NON_MUSIC_PLAYLIST_WORDS = new HashSet<>(Arrays.asList(
-        "tutorial", "tutorials", "coding", "programming", "gaming", "gameplay",
-        "vlog", "vlogs", "podcast", "podcasts", "lecture", "lectures",
-        "course", "courses", "recipe", "recipes", "cooking", "documentary",
-        "review", "reviews", "unboxing", "walkthrough", "news", "comedy",
-        "highlights", "trailer", "trailers", "fitness", "workout"
-    ));
-
-    static boolean isNonMusicPlaylist(String title) {
-        if (title == null) return false;
-        String lower = title.toLowerCase(Locale.ROOT);
-        if (lower.contains("watch later")) return true;
-        StringBuilder cur = new StringBuilder();
-        for (int i = 0; i < lower.length(); i++) {
-            char ch = lower.charAt(i);
-            if (Character.isLetterOrDigit(ch)) cur.append(ch);
-            else if (cur.length() > 0) {
-                if (NON_MUSIC_PLAYLIST_WORDS.contains(cur.toString())) return true;
-                cur.setLength(0);
-            }
-        }
-        return cur.length() > 0 && NON_MUSIC_PLAYLIST_WORDS.contains(cur.toString());
-    }
-
-    static boolean looksLikeMusicPlaylist(String title, List<Entry> items) {
-        if (isNonMusicPlaylist(title) || items == null || items.isEmpty()) return false;
-        int music = 0;
-        int topicOrVevo = 0;
-        for (Entry e : items) {
-            if (buildQuery(e) != null) {
-                music++;
-                if (e.channel.endsWith(" - Topic") || e.channel.endsWith("VEVO")
-                    || e.channel.endsWith("Records") || e.channel.endsWith("Music")) {
-                    topicOrVevo++;
-                }
-            }
-        }
-        int total = items.size();
-        return music * 5 >= total * 3 || (topicOrVevo >= 2 && music * 5 >= total * 2);
-    }
-
     static List<Entry> filterMusicOnly(List<Entry> items) {
         List<Entry> out = new ArrayList<>();
         if (items == null) return out;
@@ -148,7 +107,7 @@ final class YtSync {
     }
 
     private final SharedPreferences prefs;
-    final List<Snapshot> snapshots = new ArrayList<>();
+    final List<Snapshot> snapshots = new java.util.concurrent.CopyOnWriteArrayList<>();
     boolean paused;
     String lastMessage = "Ready to sync YouTube playlists";
 
@@ -343,6 +302,7 @@ final class YtSync {
         while (true) {
             StringBuilder urlStr = new StringBuilder("https://www.googleapis.com/youtube/v3/playlistItems")
                 .append("?part=snippet&maxResults=50&playlistId=").append(URLEncoder.encode(playlistId, "UTF-8"))
+                .append("&fields=nextPageToken,items(snippet(title,videoOwnerChannelTitle,channelTitle,resourceId/videoId))")
                 .append("&key=").append(URLEncoder.encode(apiKey, "UTF-8"));
             if (!pageToken.isEmpty()) urlStr.append("&pageToken=").append(URLEncoder.encode(pageToken, "UTF-8"));
             HttpURLConnection con = (HttpURLConnection) new URL(urlStr.toString()).openConnection();
@@ -367,21 +327,58 @@ final class YtSync {
                 }
             }
             pageToken = root.optString("nextPageToken", "");
-            if (pageToken.isEmpty() || !seenTokens.add(pageToken)) break;
+            if (pageToken.isEmpty()) break;
+            if (!seenTokens.add(pageToken)) throw new IOException("Repeated YouTube continuation");
         }
         return items;
     }
 
-    Snapshot syncEntries(String id, String name, List<Entry> entries, List<Candidate> pool) {
-        if (!looksLikeMusicPlaylist(name, entries)) {
-            lastMessage = "Skipped non-music list: " + name;
+    static List<MatchedRow> matchEntries(List<Entry> entries, List<Candidate> pool) {
+        // Every token in a candidate title must occur in the video title.
+        // Index its longest token to avoid scanning songs sharing common prefixes.
+        Map<String, List<Integer>> index = new HashMap<>();
+        for (int i = 0; i < pool.size(); i++) {
+            Candidate c = pool.get(i);
+            if (!c.playable) continue;
+            String key = "";
+            for (String word : tokens(c.title)) if (word.length() > key.length()) key = word;
+            if (!key.isEmpty()) index.computeIfAbsent(key, k -> new ArrayList<>()).add(i);
+        }
+        Map<List<String>, MatchedRow> memo = new HashMap<>();
+        List<MatchedRow> rows = new ArrayList<>(entries.size());
+        for (Entry e : entries) {
+            List<String> title = validTitle(e);
+            if (title == null) {
+                rows.add(new MatchedRow(e, null, 0));
+                continue;
+            }
+            List<String> key = Arrays.asList(e.title, e.channel);
+            MatchedRow row = memo.get(key);
+            if (row == null) {
+                // Original order resolves ties exactly as in a full scan.
+                Set<Integer> hits = new TreeSet<>();
+                for (String token : title) {
+                    List<Integer> indexes = index.get(token);
+                    if (indexes != null) hits.addAll(indexes);
+                }
+                List<Candidate> subset = new ArrayList<>(hits.size());
+                for (int i : hits) subset.add(pool.get(i));
+                row = chooseBest(e, subset);
+                memo.put(key, row);
+            }
+            rows.add(new MatchedRow(e, row.match, row.score));
+        }
+        return rows;
+    }
+
+    synchronized Snapshot syncEntries(String id, String name, List<Entry> entries, List<Candidate> pool) {
+        List<Entry> musicOnly = filterMusicOnly(entries);
+        if (musicOnly.isEmpty()) {
+            lastMessage = "No song titles found in " + name;
             return null;
         }
-        List<Entry> musicOnly = filterMusicOnly(entries);
         Snapshot snap = new Snapshot(id, name, System.currentTimeMillis());
-        for (Entry e : musicOnly) {
-            snap.rows.add(chooseBest(e, pool));
-        }
+        snap.rows.addAll(matchEntries(musicOnly, pool));
         snapshots.removeIf(s -> s.id.equals(id));
         snapshots.add(0, snap);
         int skippedJunk = entries.size() - musicOnly.size();

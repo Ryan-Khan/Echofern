@@ -188,38 +188,36 @@ final class SpotifySync {
         return new JSONObject(body);
     }
 
-    // Full library sync: Profile + Liked Songs + Playlists
-    void syncLibrary() throws Exception {
-        JSONObject me = apiGet("https://api.spotify.com/v1/me");
-        displayName = me.optString("display_name", me.optString("id", "Spotify user"));
+    private interface PageItem { void accept(JSONObject item) throws Exception; }
 
-        List<TrackItem> tracks = new ArrayList<>();
-        String next = "https://api.spotify.com/v1/me/tracks?limit=50";
-        int pages = 0;
-        while (next != null && !next.isEmpty() && !"null".equals(next) && pages < 4) {
+    private void readAllPages(String next, PageItem consume) throws Exception {
+        Set<String> seen = new HashSet<>();
+        while (next != null && !next.isEmpty() && !"null".equals(next)) {
+            if (!next.startsWith("https://api.spotify.com/v1/") || !seen.add(next))
+                throw new IOException("Invalid Spotify continuation");
             JSONObject page = apiGet(next);
-            JSONArray items = page.optJSONArray("items");
-            if (items != null) {
-                for (int i = 0; i < items.length(); i++) {
-                    JSONObject t = items.getJSONObject(i).optJSONObject("track");
-                    if (t != null) tracks.add(parseTrack(t));
-                }
+            JSONArray items = page.getJSONArray("items");
+            for (int i = 0; i < items.length(); i++) {
+                JSONObject item = items.optJSONObject(i);
+                if (item != null) consume.accept(item);
             }
             next = page.optString("next", null);
-            pages++;
         }
+    }
 
+    void syncLibrary() throws Exception {
+        JSONObject me = apiGet("https://api.spotify.com/v1/me");
+        List<TrackItem> tracks = new ArrayList<>();
+        readAllPages("https://api.spotify.com/v1/me/tracks?limit=50", item -> {
+            JSONObject track = item.optJSONObject("track");
+            if (track != null) tracks.add(parseTrack(track));
+        });
         List<String> pls = new ArrayList<>();
-        JSONObject plRoot = apiGet("https://api.spotify.com/v1/me/playlists?limit=50");
-        JSONArray plArr = plRoot.optJSONArray("items");
-        if (plArr != null) {
-            for (int i = 0; i < plArr.length(); i++) {
-                JSONObject p = plArr.optJSONObject(i);
-                if (p != null) pls.add(p.optString("name", "Playlist"));
-            }
-        }
+        readAllPages("https://api.spotify.com/v1/me/playlists?limit=50",
+            item -> pls.add(item.optString("name", "Playlist")));
 
         synchronized (this) {
+            displayName = me.optString("display_name", me.optString("id", "Spotify user"));
             likedTracks.clear();
             likedTracks.addAll(tracks);
             playlistNames.clear();
@@ -246,7 +244,7 @@ final class SpotifySync {
         return out;
     }
 
-    List<YtSync.Candidate> asCandidates() {
+    synchronized List<YtSync.Candidate> asCandidates() {
         List<YtSync.Candidate> out = new ArrayList<>();
         synchronized (this) {
             for (TrackItem t : likedTracks) {

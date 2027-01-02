@@ -1610,28 +1610,29 @@ public final class Home extends Activity {
                 pool.addAll(spotify.asCandidates());
 
                 String plId = YtSync.extractPlaylistId(raw);
-                if (plId != null && !apiKey.isEmpty()) {
-                    Toast.makeText(this, "Fetching YouTube playlist\u2026", Toast.LENGTH_SHORT).show();
-                    ioPool.execute(() -> {
-                        try {
-                            List<YtSync.Entry> entries = YtSync.fetchPlaylistItems(plId, apiKey);
-                            YtSync.Snapshot snap = ytSync.syncEntries(plId, "YT " + plId.substring(0, Math.min(8, plId.length())), entries, pool);
-                            handler.post(() -> {
-                                String msg = snap == null ? ytSync.lastMessage : (snap.matchedCount() + " matched, " + snap.missingCount() + " missing");
-                                Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
-                                renderActiveTab();
-                            });
-                        } catch (Exception e) {
-                            handler.post(() -> Toast.makeText(this, "YT Sync failed: " + e.getMessage(), Toast.LENGTH_LONG).show());
-                        }
-                    });
-                } else {
-                    List<YtSync.Entry> entries = YtSync.parseLines(raw);
-                    YtSync.Snapshot snap = ytSync.syncEntries("manual-" + System.currentTimeMillis(), "Imported list", entries, pool);
-                    String msg = snap == null ? ytSync.lastMessage : (snap.matchedCount() + " matched, " + snap.missingCount() + " missing");
-                    Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
-                    renderActiveTab();
+                if (plId != null && apiKey.isEmpty()) {
+                    Toast.makeText(this, "Enter a YouTube API key or paste song titles instead.", Toast.LENGTH_LONG).show();
+                    return;
                 }
+                Toast.makeText(this, "Checking songs…", Toast.LENGTH_SHORT).show();
+                ioPool.execute(() -> {
+                    try {
+                        boolean manual = plId == null;
+                        List<YtSync.Entry> entries = manual ? YtSync.parseLines(raw)
+                            : YtSync.fetchPlaylistItems(plId, apiKey);
+                        String id = manual ? "manual-" + System.currentTimeMillis() : plId;
+                        String name = manual ? "Imported list" : "YT " + plId.substring(0, Math.min(8, plId.length()));
+                        YtSync.Snapshot snap = ytSync.syncEntries(id, name, entries, pool);
+                        String msg = snap == null ? ytSync.lastMessage
+                            : snap.matchedCount() + " matched, " + snap.missingCount() + " missing";
+                        handler.post(() -> {
+                            Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
+                            renderActiveTab();
+                        });
+                    } catch (Exception e) {
+                        handler.post(() -> Toast.makeText(this, "YouTube sync failed. Check access and retry.", Toast.LENGTH_LONG).show());
+                    }
+                });
             }).show();
     }
 }
